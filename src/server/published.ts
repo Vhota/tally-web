@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { checkFigures, sum, turnoutOf } from "../shared/checks";
 import { asFigures, type FormFigures } from "../shared/compare";
 import { csvRow } from "../shared/csv";
@@ -14,10 +14,10 @@ import { oneOf, queryNumber, text } from "./validate";
  * What anyone can see of a published tally. A crowd may be watching, so finished answers are shared: each
  * server process keeps them for a moment, and the database keeps them until something changes.
  */
-interface Published {
+export interface Published {
   id: string; structureId: string; name: string; country: string; electionDate: string; levels: string; status: string; team: string; stationCount: number; revision: number;
 }
-interface Contest { id: string; name: string; areaId: number | null; lastId: number | null; areaStations: number | null }
+export interface Contest { id: string; name: string; areaId: number | null; lastId: number | null; stations: number; officialPublic: number }
 interface Kept { until: number; value: unknown }
 
 /** An answer is at most this old, plus the time between two rounds of adding up. */
@@ -26,7 +26,7 @@ const kept = new Map<string, Kept>();
 /** A process has 128 MB for everything it does, so only this many characters of answers stay in it. */
 const ROOM = 20_000_000;
 let used = 0;
-function keep<T>(key: string, value: T, { moment = MOMENT, size = 1000 } = {}): T {
+export function keep<T>(key: string, value: T, { moment = MOMENT, size = 1000 } = {}): T {
   used += size;
   if (used > ROOM) {
     kept.clear();
@@ -35,7 +35,7 @@ function keep<T>(key: string, value: T, { moment = MOMENT, size = 1000 } = {}): 
   kept.set(key, { until: Date.now() + moment, value });
   return value;
 }
-const fresh = <T>(key: string) => {
+export const fresh = <T>(key: string) => {
   const found = kept.get(key);
   return found && found.until > Date.now() ? (found.value as T) : undefined;
 };
@@ -56,14 +56,17 @@ async function published(c: Ctx): Promise<Published> {
   return tally;
 }
 
+export const contestsQuery = (c: Ctx, tally: { id: string; structureId: string }) =>
+  c.env.DB.prepare(
+    `SELECT k.id, k.name, k.area_id AS areaId, a.last_id AS lastId, coalesce(a.station_count, s.station_count) AS stations, k.official_public AS officialPublic
+     FROM contests k JOIN structures s ON s.id = ?1 LEFT JOIN areas a ON a.structure_id = ?1 AND a.id = k.area_id WHERE k.tally_id = ?2 ORDER BY k.seq`,
+  ).bind(tally.structureId, tally.id);
 async function contestsOf(c: Ctx, tally: Published): Promise<Contest[]> {
   const key = `contests ${tally.id} ${tally.revision}`;
-  return fresh<Contest[]>(key) ?? keep(key, (await c.env.DB.prepare(
-    `SELECT k.id, k.name, k.area_id AS areaId, a.last_id AS lastId, a.station_count AS areaStations
-     FROM contests k LEFT JOIN areas a ON a.structure_id = ?1 AND a.id = k.area_id WHERE k.tally_id = ?2 ORDER BY k.seq`,
-  ).bind(tally.structureId, tally.id).all<Contest>()).results);
+  return fresh<Contest[]>(key) ?? keep(key, (await contestsQuery(c, tally).all<Contest>()).results);
 }
-async function chosen(c: Ctx) {
+/** The published tally and the contest that a visitor asks for. */
+export async function publicContest(c: Ctx) {
   const tally = await published(c);
   const contests = await contestsOf(c, tally);
   const id = c.req.query("contestId");
@@ -74,7 +77,7 @@ async function chosen(c: Ctx) {
 interface Area { id: number; lastId: number; stations: number }
 /** The areas, as a range of ids, where the contest and the chosen area overlap. */
 async function rangeOf(c: Ctx, tally: Published, contest: Contest): Promise<{ from: number; to: number; stations: number; area: Area | null }> {
-  const whole = contest.areaId === null ? { from: 0, to: Number.MAX_SAFE_INTEGER, stations: tally.stationCount } : { from: contest.areaId, to: contest.lastId!, stations: contest.areaStations! };
+  const whole = contest.areaId === null ? { from: 0, to: Number.MAX_SAFE_INTEGER, stations: contest.stations } : { from: contest.areaId, to: contest.lastId!, stations: contest.stations };
   const areaId = queryNumber(c.req.query("areaId"), "areaId", 0, Number.MAX_SAFE_INTEGER);
   if (areaId === undefined) return { ...whole, area: null };
   const area = await c.env.DB.prepare("SELECT id, last_id AS lastId, station_count AS stations FROM areas WHERE structure_id = ? AND id = ?").bind(tally.structureId, areaId).first<Area>();
@@ -86,10 +89,10 @@ async function rangeOf(c: Ctx, tally: Published, contest: Contest): Promise<{ fr
 const STATES = ["verified", "disputed", "checking", "partly", "no_form", "not_reported"] as const;
 type State = (typeof STATES)[number];
 /** What is known about each station for one contest. Its parameters are the tally and the contest. */
-const reported = (stations = "") => `SELECT station_id, count(*) FILTER (WHERE status = 'verified' AND kind = 'result') AS done, max(status = 'disputed') AS disputed,
+export const reported = (stations = "") => `SELECT station_id, count(*) FILTER (WHERE status = 'verified' AND kind = 'result') AS done, max(status = 'disputed') AS disputed,
     max(status = 'waiting') AS waiting, max(status = 'verified' AND kind <> 'result') AS none
   FROM submissions WHERE tally_id = ?1 AND (contest_id = ?2 OR contest_id IS NULL) AND status <> 'rejected' ${stations && `AND station_id IN (${stations})`} GROUP BY station_id`;
-const STATE = `CASE WHEN r.disputed THEN 'disputed' WHEN r.done >= t.streams THEN 'verified' WHEN r.waiting THEN 'checking' WHEN r.done THEN 'partly'
+export const STATE = `CASE WHEN r.disputed THEN 'disputed' WHEN r.done >= t.streams THEN 'verified' WHEN r.waiting THEN 'checking' WHEN r.done THEN 'partly'
   WHEN r.none THEN 'no_form' ELSE 'not_reported' END`;
 const VERIFIED = "s.tally_id = ?1 AND s.contest_id = ?2 AND s.status = 'verified' AND s.kind = 'result'";
 const CORRECTED = "EXISTS (SELECT 1 FROM decisions d WHERE d.submission_id = s.id AND d.action = 'correct')";
@@ -102,9 +105,9 @@ const feedQuery = (c: Ctx, tally: Published, contest: Contest, limit: number, be
   ).bind(tally.id, contest.id, tally.structureId, limit, ...(before ?? []));
 const feedEntry = ({ id, code, name, stream, verifiedAt, corrected }: any) => ({ station: { id, code, name }, stream, verifiedAt, corrected: Boolean(corrected) });
 
-const candidatesOf = (c: Ctx, contest: Contest) =>
+export const candidatesOf = (c: Ctx, contest: Contest) =>
   c.env.DB.prepare("SELECT id, name, party FROM candidates WHERE contest_id = ? ORDER BY position").bind(contest.id);
-interface Candidate { id: string; name: string; party: string | null }
+export interface Candidate { id: string; name: string; party: string | null }
 
 /** Adds everything up in one read of the database, so that all the parts of the answer fit together. */
 async function addUp(c: Ctx, tally: Published, contests: Contest[], contest: Contest, { from, to, stations: total, area }: Awaited<ReturnType<typeof rangeOf>>) {
@@ -117,7 +120,7 @@ async function addUp(c: Ctx, tally: Published, contests: Contest[], contest: Con
   const within = "t.structure_id = ?3 AND t.area_id BETWEEN ?4 AND ?5";
   const inside = part ? `stations t CROSS JOIN submissions s ON ${within} AND s.station_id = t.id` : `submissions s JOIN stations t ON ${within} AND t.id = s.station_id`;
   const values = [tally.id, contest.id, tally.structureId, from, to, parent];
-  const [now, candidates, areas, states, votes, sums, latest] = await db.batch<any>([
+  const [now, candidates, areas, states, votes, sums, latest, compared] = await db.batch<any>([
     db.prepare(PUBLISHED).bind(tally.id),
     candidatesOf(c, contest),
     db.prepare("SELECT id, name, level, station_count AS total FROM areas WHERE structure_id = ? AND parent_id IS ? AND last_id >= ? AND id <= ?").bind(tally.structureId, parent, from, to),
@@ -128,6 +131,8 @@ async function addUp(c: Ctx, tally: Published, contests: Contest[], contest: Con
       coalesce(sum(s.counted ->> 'cast'), 0) AS cast, count(DISTINCT s.station_id) AS stations, count(*) - count(s.counted ->> 'valid') AS noValid,
       count(*) - count(s.counted ->> 'rejected') AS noRejected, count(*) - count(s.counted ->> 'cast') AS noCast FROM ${inside} WHERE ${VERIFIED}`).bind(...values.slice(0, 5)),
     feedQuery(c, tally, contest, 10),
+    // Read together with the revision, because the contests in memory can be a moment older.
+    db.prepare("SELECT 1 FROM contests k WHERE k.id = ? AND k.official_public AND EXISTS (SELECT 1 FROM official_uploads WHERE contest_id = k.id)").bind(contest.id),
   ]);
   const current = now!.results[0] as Published | undefined;
   if (!current) throw notFound();
@@ -158,6 +163,7 @@ async function addUp(c: Ctx, tally: Published, contests: Contest[], contest: Con
       .map((one) => ({ id: one.id, name: one.name, total: Math.min(one.total, total), verified: verified.get(one.id) ?? 0, votes: votesIn(one.id) }))
       .sort((a, b) => byName(a.name, b.name) || a.id - b.id),
     latest: latest!.results.map(feedEntry),
+    official: compared!.results.length > 0,
   };
   return { revision: current.revision, body: JSON.stringify(body) };
 }
@@ -275,14 +281,16 @@ async function* download(c: Ctx, tally: Published, contest: Contest, candidates:
   if (!csv) yield "]}";
 }
 
+/** Any website may read these answers, and nothing between here and the reader may keep an old one. */
+export const forEveryone: MiddlewareHandler<App> = async (c, next) => {
+  if (c.req.method === "GET") c.header("Access-Control-Allow-Origin", "*");
+  c.header("Cache-Control", "no-cache");
+  await next();
+};
 export const publicResults = new Hono<App>()
-  .use(async (c, next) => {
-    if (c.req.method === "GET") c.header("Access-Control-Allow-Origin", "*");
-    c.header("Cache-Control", "no-cache");
-    await next();
-  })
+  .use(forEveryone)
   .get("/:tallyId/results", async (c) => {
-    const { tally, contests, contest } = await chosen(c);
+    const { tally, contests, contest } = await publicContest(c);
     const areaId = queryNumber(c.req.query("areaId"), "areaId", 0, Number.MAX_SAFE_INTEGER);
     // An area that does not exist ends here, before anything is saved for it.
     const range = await rangeOf(c, tally, contest);
@@ -295,7 +303,7 @@ export const publicResults = new Hono<App>()
   })
 
   .get("/:tallyId/stations", async (c) => {
-    const { tally, contest } = await chosen(c);
+    const { tally, contest } = await publicContest(c);
     const { from, to } = await rangeOf(c, tally, contest);
     const query = c.req.query();
     const limit = queryNumber(query.limit, "limit", 1, 100) ?? 50;
@@ -329,7 +337,7 @@ export const publicResults = new Hono<App>()
   })
 
   .get("/:tallyId/stations/:stationId", async (c) => {
-    const { tally, contest } = await chosen(c);
+    const { tally, contest } = await publicContest(c);
     const stationId = c.req.param("stationId");
     if (!/^\d{1,15}$/.test(stationId)) throw notFound();
     const db = c.env.DB;
@@ -380,7 +388,7 @@ export const publicResults = new Hono<App>()
   })
 
   .get("/:tallyId/feed", async (c) => {
-    const { tally, contest } = await chosen(c);
+    const { tally, contest } = await publicContest(c);
     const limit = queryNumber(c.req.query("limit"), "limit", 1, 100) ?? 50;
     const cursor = c.req.query("cursor");
     const before = cursor === undefined ? undefined : /^([\d-]{10}T[\d:.]{12}Z)_(\d{1,15})$/.exec(cursor);
@@ -401,7 +409,7 @@ export const publicResults = new Hono<App>()
   })
 
   .get("/:tallyId/download", async (c) => {
-    const { tally, contest } = await chosen(c);
+    const { tally, contest } = await publicContest(c);
     const csv = oneOf(c.req.query("format") ?? "csv", "format", ["csv", "json"] as const) === "csv";
     await throttle(c, "download", 29, 60);
     const candidates = (await candidatesOf(c, contest).all<Candidate>()).results;

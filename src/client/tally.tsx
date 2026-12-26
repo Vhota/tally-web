@@ -5,6 +5,7 @@ import { MyStations } from "./collect";
 import { Contests } from "./contests";
 import { Check } from "./check";
 import { ImportStations } from "./import";
+import { Official } from "./official";
 import { Results } from "./results";
 import { Alert, Button, Confirm, CopyButton, CountrySelect, countryName, Dialog, Empty, Field, fieldError, Form, Loaded, number, plural, showDate, useAction } from "./ui";
 
@@ -30,11 +31,13 @@ export function TallyPage() {
               {leads && <NavLink to={`${base}/collectors`}>Collectors</NavLink>}
               {role !== "collector" && tally.status !== "setup" && <NavLink to={`${base}/check`}>Check</NavLink>}
               {role !== "collector" && tally.status !== "setup" && <NavLink to={`${base}/results`}>Results</NavLink>}
+              {role !== "collector" && (tally.status === "open" || tally.status === "closed") && <NavLink to={`${base}/official`}>Official</NavLink>}
               {leads && <NavLink to={`${base}/settings`}>Settings</NavLink>}
             </nav>
             {tab === "contests" ? <Contests tally={tally} canEdit={leads && tally.status === "setup"} />
               : role === "collector" ? <MyStations tallyId={tally.id} />
               : tab === "check" ? <Check tally={tally} role={role} />
+              : tab === "official" && tally.status !== "setup" && tally.status !== "practice" ? <Official tally={tally} role={role} />
               : tab === "results" ? <Results tally={tally} role={role} />
               : leads && tab === "import" && tally.status === "setup" ? <ImportStations tally={tally} onDone={reload} />
               : leads && tab === "collectors" ? <Collectors tally={tally} />
@@ -120,7 +123,7 @@ function Publishing({ tally, role, onChanged }: { tally: Tally; role: Role; onCh
       {asking && (
         <Dialog title="Publish the results?" onClose={() => setAsking(false)}>
           {action.error && <Alert>{action.error.message}</Alert>}
-          <p>Everyone will see verified results as they come in, with the photos of the forms, any corrections and their reasons, and your team's name. Nobody on your team is named.</p>
+          <p>Everyone will see verified results as they come in, with the form photos that a checker found fit to show, any corrections and their reasons, and your team's name. Nobody on your team is named.</p>
           <p>In some countries it is against the law to publish results before the official ones. People have been fined or jailed for it.</p>
           <label className="check"><input type="checkbox" checked={checkedLaw} onChange={(e) => setChecked(e.target.checked)} />I have checked that our team may publish these results</label>
           <div className="actions"><Button kind="primary" busy={action.busy} disabled={!checkedLaw} onClick={() => void action.run(() => set("public"))}>Publish</Button><Button onClick={() => setAsking(false)}>Cancel</Button></div>

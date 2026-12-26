@@ -50,7 +50,7 @@ A report about a whole station counts for every contest held there.
 
 ### `results`
 
-`{tally, contests, contest, path, stations, totals, areasLevel, areas, latest}`
+`{tally, contests, contest, path, stations, totals, areasLevel, areas, latest, official}`
 
 - `tally` is `{id, name, country, electionDate, levels, status, team}`, where `team` is the team's name. `status` is `open` or `closed`.
 - `contests` is `[{id, name}]` in order. `contest` is the one shown: `{id, name, candidates: [{id, name, party}]}` in ballot order.
@@ -61,6 +61,7 @@ A report about a whole station counts for every contest held there.
 - `areas` is `[{id, name, total, verified, votes}]`, sorted by name: the areas one level down that hold this contest, or `[]` at the lowest areas. `total` and `verified` count stations. For a contest held in one area, the first areas are the ones inside it, and `path` still starts from the largest area when `areaId` is given.
 - `areasLevel` is the name of the level that `areas` are on, such as `District`, or `null` when there are none.
 - `latest` is the first 10 entries of the feed for this contest, whatever the area.
+- `official` says whether there is a comparison with the official results to see ([OFFICIAL.md](OFFICIAL.md)).
 - The answer carries an `ETag`. With the same value in `If-None-Match` it is `304` with no body.
 
 ### `stations` and one station

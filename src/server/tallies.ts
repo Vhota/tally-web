@@ -128,6 +128,13 @@ export const tallies = new Hono<App>()
     const needsNone = from === "open" && to === "setup";
     const wipe = from === "practice" ? [db.prepare("DELETE FROM submissions WHERE tally_id = ?").bind(tally.id)] : [];
     if (from === "practice" || needsNone) wipe.push(db.prepare("DELETE FROM photos WHERE tally_id = ? AND submission_id IS NULL").bind(tally.id));
+    if (to === "setup") {
+      const back = "EXISTS (SELECT 1 FROM tallies WHERE id = ?1 AND status = 'setup')";
+      wipe.push(
+        db.prepare(`DELETE FROM official_uploads WHERE tally_id = ?1 AND ${back}`).bind(tally.id),
+        db.prepare(`UPDATE contests SET official_public = 0 WHERE tally_id = ?1 AND official_public AND ${back}`).bind(tally.id),
+      );
+    }
     const results = await commit(c, tally.teamId, ["owner"], [
       db
         .prepare(`UPDATE tallies SET status = ?1, visibility = CASE ?1 WHEN 'setup' THEN 'private' ELSE visibility END WHERE id = ?2 ${needsNone ? "AND NOT EXISTS (SELECT 1 FROM submissions WHERE tally_id = tallies.id)" : ""}`)

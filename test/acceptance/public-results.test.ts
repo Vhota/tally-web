@@ -135,7 +135,7 @@ const feedEntry = (form: Counted) => ({
 describe("results", () => {
   it("say which tally, team and contest they are about, and nothing else", async () => {
     const body = ok(await read(at("/results")));
-    expect(Object.keys(body).sort()).toEqual(["areas", "areasLevel", "contest", "contests", "latest", "path", "stations", "tally", "totals"]);
+    expect(Object.keys(body).sort()).toEqual(["areas", "areasLevel", "contest", "contests", "latest", "official", "path", "stations", "tally", "totals"]);
     expect(body.tally).toEqual({
       id: tally.id, name: shown.name, country: "ZA", electionDate: "2027-05-12", levels: LEVELS, status: "open",
       team: ok(await crew.owner.get(`/api/teams/${teamId}`)).team.name,

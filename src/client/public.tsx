@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { type Flag, sum } from "../shared/checks";
+import { Comparison, type OfficialSummary, Overview, Question } from "./official";
 import { ask, messageOf, Problem } from "./api";
 import { FLAG_TEXT, KIND_TEXT, when } from "./results";
 import logo from "./vhota-horizontal-on-dark.svg";
@@ -21,6 +22,7 @@ interface Results {
   areasLevel: string | null;
   areas: { id: number; name: string; total: number; verified: number; votes: Votes }[];
   latest: FeedEntry[];
+  official: boolean;
 }
 interface StationRow { id: number; code: string; name: string; areaPath: string[]; state: State; votes: Votes | null }
 interface StationDetail extends Omit<StationRow, "votes"> {
@@ -115,6 +117,7 @@ export function PublicPage() {
   const { tally, contests, contest, path, stations, totals, areasLevel, areas, latest } = data;
   const to = (area?: number, station?: number) => `/results/${tally.id}${station === undefined ? "" : `/${station}`}?${new URLSearchParams({ ...(contestId && { contest: contestId }), ...(area !== undefined && { area: String(area) }) })}`;
   const here = path.at(-1);
+  const comparing = stationId === "official";
   const total = (field: "valid" | "rejected" | "cast") => {
     const missing = totals.missing[field];
     return missing === 0 ? number(totals[field]) : missing === totals.forms ? "Not on the forms" : `${number(totals[field])}, without ${plural(missing, "form")} that ${missing === 1 ? "does" : "do"} not show it`;
@@ -128,14 +131,14 @@ export function PublicPage() {
       </div>
       <Alert tone="note"><strong>Unofficial count by {tally.team}.</strong> These are not the official results. Early totals can mislead, because the first stations to report are rarely typical.</Alert>
       {error && <Alert>{error.message} The figures below may be out of date.</Alert>}
-      {contests.length > 1 && !stationId && (
+      {contests.length > 1 && (!stationId || comparing) && (
         <Select label="Contest" value={contest.id} onChange={(e) => setSearch({ contest: e.target.value })}>{contests.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</Select>
       )}
       {(here || stationId) && (
         <nav className="crumbs" aria-label="Areas"><Link to={to()}>{countryName(tally.country)}</Link>
           {path.map((area) => <span key={area.id}> / {area === here && !stationId ? area.name : <Link to={to(area.id)}>{area.name}</Link>}</span>)}</nav>
       )}
-      {stationId ? <StationResult base={base} contest={contest} id={stationId} /> : (
+      {comparing ? <OfficialResult key={contest.id} base={base} contest={contest} levels={tally.levels} /> : stationId ? <StationResult base={base} contest={contest} id={stationId} /> : (
         <>
           <section className="card">
             <div><h2>{contest.name}{here && `, ${here.name}`}</h2>{tally.status === "closed" && <p className="muted">Collecting has ended.</p>}</div>
@@ -145,6 +148,13 @@ export function PublicPage() {
             <Unfinished stations={stations} totals={totals} />
             <p className="muted">Added up from {plural(totals.forms, "verified form")} of {plural(totals.stations, "station")}. A second person compared each one with its photo.</p>
           </section>
+          {data.official && !here && (
+            <section className="card">
+              <h2>Compared with the official results</h2>
+              <p>See where this count is the same as the official results, and where it differs.</p>
+              <Link className="button" to={`/results/${tally.id}/official${contestId ? `?contest=${contestId}` : ""}`}>See the comparison</Link>
+            </section>
+          )}
           <section className="card">
             <h2>Stations</h2>
             <dl>{(Object.keys(STATE_TEXT) as State[]).map((state) => <div className="pair" key={state}><dt>{STATE_TEXT[state]}</dt><dd>{number(stations[state])}</dd></div>)}</dl>
@@ -330,6 +340,26 @@ function StationResult({ base, contest, id }: { base: string; contest: Results["
           </section>
         </div>
       ))}
+    </>
+  );
+}
+
+interface PublicOfficial { source: string; url: string | null; publishedOn: string; level: "station" | number; places: number; uploadedAt: string; uploads: number }
+function OfficialResult({ base, contest, levels }: { base: string; contest: Results["contest"]; levels: string[] }) {
+  const { data, error } = useLive<{ official: PublicOfficial | null; summary: OfficialSummary | null; revision: number }>(`${base}/official?contestId=${contest.id}`);
+  if (!data) return error ? <Alert>{error.message}</Alert> : <p role="status">Loading…</p>;
+  const { official, summary } = data;
+  if (!official || !summary) return <Empty title="No comparison here"><p>The team has not published a comparison with the official results.</p></Empty>;
+  return (
+    <>
+      <section className="card">
+        <h2>{contest.name}, compared with the official results</h2>
+        {error && <Alert>{error.message} The figures below may be out of date.</Alert>}
+        <Overview official={official} summary={summary} levels={levels} />
+        {official.uploads > 1 && <p className="muted">The team has uploaded official results {number(official.uploads)} times. Only the latest are compared.</p>}
+        <Question />
+      </section>
+      <Comparison path={`${base}/official/comparison?contestId=${contest.id}&`} candidates={contest.candidates} summary={summary} refresh={String(data.revision)} get={(path) => ask("GET", path)} />
     </>
   );
 }

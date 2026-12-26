@@ -10,15 +10,15 @@ import { readXlsx } from "./xlsx";
 
 const MAX_FILE = 50 * 1024 * 1024;
 
-async function readFile(file: File): Promise<{ name: string; headings: string[]; lines: Line[] }> {
+export async function readFile(file: File, { most = MAX_STATIONS, needs = "polling station" } = {}): Promise<{ name: string; headings: string[]; lines: Line[] }> {
   if (file.size > MAX_FILE) throw new Error("This file is larger than 50 MB.");
   const bytes = new Uint8Array(await file.arrayBuffer());
   const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
   if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new Error("This is an old Excel file (.xls). Save it as .xlsx or CSV and try again.");
   const all = zipped ? await readXlsx(bytes) : parseCsv(decodeText(bytes)).map((cells, i) => ({ row: i + 1, cells }));
   const lines = all.filter((line) => line.cells.some((cell) => cell.trim() !== ""));
-  if (lines.length < 2) throw new Error("This file needs a row of headings and at least one polling station.");
-  if (lines.length - 1 > MAX_STATIONS) throw new Error(`This file has ${number(lines.length - 1)} rows. The most a tally can hold is ${number(MAX_STATIONS)}.`);
+  if (lines.length < 2) throw new Error(`This file needs a row of headings and at least one ${needs}.`);
+  if (lines.length - 1 > most) throw new Error(`This file has ${number(lines.length - 1)} rows. The most is ${number(most)}.`);
   const width = lines.reduce((most, line) => Math.max(most, line.cells.length), 0);
   const [first, ...rest] = lines;
   return { name: file.name, headings: Array.from({ length: width }, (_, i) => first!.cells[i]?.trim() || `Column ${i + 1}`), lines: rest };

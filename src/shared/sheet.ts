@@ -48,28 +48,34 @@ export function toRows(lines: Line[], mapping: Mapping) {
   }));
 }
 
-const plain = (text: string) => tidy(text).toLowerCase().normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "");
+/**
+ * Only the letters and numbers, so that spelling matters and punctuation does not. Latin letters lose their
+ * accents. In other scripts the marks can be vowels, and without them two names can look the same.
+ */
+export const plain = (text: string) => tidy(text).toLowerCase().normalize("NFD").replace(/(\p{Script=Latin})\p{M}+/gu, "$1").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+
+/** The column whose heading fits the first pattern that fits any, unless it fits several headings. */
+export function findColumn(headings: string[], used: Set<number>, ...patterns: RegExp[]): number | null {
+  const names = headings.map(plain);
+  for (const pattern of patterns) {
+    const found = names.flatMap((name, i) => (name !== "" && !used.has(i) && pattern.test(name) ? [i] : []));
+    if (found.length > 1) return null;
+    if (found.length === 1) {
+      used.add(found[0]!);
+      return found[0]!;
+    }
+  }
+  return null;
+}
+export const exactly = (text: string) => new RegExp(`^${text}$`, "u");
 
 /**
  * A first guess from the headings, for the person to correct. A column is only chosen when exactly one
  * heading fits, because a blank choice is noticed and a wrong one may not be.
  */
 export function guessMapping(headings: string[], areaLevels: string[]): Mapping {
-  const names = headings.map(plain);
   const used = new Set<number>();
-  /** Tries each pattern in turn, from the most certain. */
-  const take = (...patterns: RegExp[]) => {
-    for (const pattern of patterns) {
-      const found = names.flatMap((name, i) => (name !== "" && !used.has(i) && pattern.test(name) ? [i] : []));
-      if (found.length > 1) return null;
-      if (found.length === 1) {
-        used.add(found[0]!);
-        return found[0]!;
-      }
-    }
-    return null;
-  };
-  const exactly = (text: string) => new RegExp(`^${text}$`, "u");
+  const take = (...patterns: RegExp[]) => findColumn(headings, used, ...patterns);
   const areas = areaLevels.map((level) => {
     const name = plain(level);
     return name === "" ? null : take(exactly(name), exactly(`${name}name`), exactly(`nameof${name}`));

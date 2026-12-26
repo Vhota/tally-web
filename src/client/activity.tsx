@@ -36,6 +36,8 @@ function describe({ action, detail, by, person: who }: Entry): string {
     case "submission.receive": return detail.kind === "result" ? "sent a result" : `sent a report: ${KIND_TEXT[detail.kind as keyof typeof KIND_TEXT].toLowerCase()}`;
     case "submission.decide": return DECIDED[detail.decision] ?? action;
     case "submission.photos": return detail.shown ? "let everyone see the photos of a result" : "hid the photos of a result from the public";
+    case "official.upload": return `uploaded official results from ${detail.source}`;
+    case "official.visibility": return detail.public ? "made the comparison with the official results public" : "made the comparison with the official results private";
     default: return action;
   }
 }
