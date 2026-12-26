@@ -48,7 +48,7 @@ interface Counted {
 let tally: OpenTally;
 let shown: Json;
 const book: Counted[] = [];
-/** The same, with the one that was verified or corrected last at the front. */
+/** The same, with the one that was verified last at the front. */
 let newest: Counted[] = [];
 /** `{"North/Alpha": id}` */
 const areaId: Record<string, number> = {};
@@ -71,6 +71,7 @@ beforeAll(async () => {
   };
   const correct = async ({ id, entry }: { id: string; entry: Counted }, by: typeof owner, figures: Figures, reason: string) => {
     await decided(by, tally, id, "correct", { ...asFigures(contest(entry.plan), figures), reason });
+    await decided(checker, tally, id, "confirm", { photosPublic: true });
     Object.assign(entry, { figures, corrected: true });
     newest = [entry, ...newest.filter((other) => other !== entry)];
     await pause(3);
@@ -93,6 +94,7 @@ beforeAll(async () => {
   // Counted for a moment, corrected even, and then rejected.
   const rejected = await verifiedForm(tally, collector, "N3", 1, [4000, 1, 4001, 0, 4001]);
   await decided(manager, tally, rejected.id, "correct", asFigures(contest(PRESIDENT), [4001, 1, 4002, 0, 4002]));
+  await decided(checker, tally, rejected.id, "confirm");
   await decided(manager, tally, rejected.id, "reject");
   await decided(checker, tally, await sent(tally, collector, absent(tally, "N4", "no_form")), "confirm");
 
@@ -119,7 +121,11 @@ const votesOf = (plan: Plan, forms: Counted[]) =>
   Object.fromEntries(tally.contests[plan.index].candidates.map((c: Json, i: number) => [c.id, forms.reduce((sum, form) => sum + form.figures[i]!, 0)]));
 const totalsOf = (plan: Plan, forms: Counted[]) => {
   const sum = (i: number) => forms.reduce((all, form) => all + (form.figures[i] ?? 0), 0);
-  return { votes: votesOf(plan, forms), valid: sum(2), rejected: sum(3), cast: sum(4), forms: forms.length };
+  const missing = (i: number) => forms.filter((form) => form.figures[i] === null).length;
+  return {
+    votes: votesOf(plan, forms), valid: sum(2), rejected: sum(3), cast: sum(4), forms: forms.length, stations: new Set(forms.map((form) => form.code)).size,
+    missing: { valid: missing(2), rejected: missing(3), cast: missing(4) },
+  };
 };
 const feedEntry = (form: Counted) => ({
   station: { id: tally.station[form.code], code: form.code, name: `School ${form.code}` },
@@ -222,11 +228,13 @@ describe("stations", () => {
         expect(rest, `${plan.name} ${code}`).toEqual({
           id: tally.station[code], code, name: `School ${code}`, areaPath: pathOf(code), state: plan.state[code],
           registeredVoters: STATIONS.find((s) => s.code === code)!.registeredVoters ?? null, noForm: plan.state[code] === "no_form" ? "no_form" : null,
+          // 1,200 and 32 votes cast, and 1,000 voters.
+          errors: plan === PRESIDENT && code === "N1" ? ["station_more_votes_than_voters"] : [],
         });
         const counted = countedIn(plan, []).filter((form) => form.code === code).sort((a, b) => a.stream - b.stream);
         expect(forms, `${plan.name} ${code}`).toEqual(counted.map((form) => ({
           stream: form.stream, ...asFigures(tally.contests[plan.index], form.figures),
-          errors: expect.any(Array), corrections: expect.any(Array), photos: [{ id: form.photo }], verifiedAt: expect.stringMatching(ISO),
+          errors: expect.any(Array), corrections: expect.any(Array), photos: [{ id: form.photo }], photosWithheld: false, verifiedAt: expect.stringMatching(ISO),
         })));
         expect(forms.map((form: Json) => form.corrections.length > 0)).toEqual(counted.map((form) => form.corrected));
       }
@@ -258,7 +266,7 @@ describe("stations", () => {
 });
 
 describe("the feed", () => {
-  it.each(PLANS)("for $name has what was verified or corrected last at the front", async (plan) => {
+  it.each(PLANS)("for $name has what was verified last at the front", async (plan) => {
     const expected = newest.filter((form) => form.plan === plan).map(feedEntry);
     expect(ok(await read(at(`/feed${query(plan)}`)))).toEqual({ entries: expected, nextCursor: null });
     for (const limit of [1, 2, 100]) {
@@ -297,7 +305,7 @@ it("a station is in the first state that fits", async () => {
   type Step = [kind: Kind, stream: number, ...actions: Action[]];
   /** The state for the president, the state for the mayor, `noForm` for the one that has no form, and what was sent. */
   const cases: [president: string, mayor: string, noForm: string | null, streams: number, ...steps: Step[]][] = [
-    ["verified", "not_reported", null, 1, ["result", 1, "confirm"], ["result", 1, "dispute"]],
+    ["disputed", "not_reported", null, 1, ["result", 1, "confirm"], ["result", 1, "dispute"]],
     ["verified", "not_reported", null, 1, ["result", 1, "confirm"], ["result", 1]],
     ["verified", "no_form", "access_refused", 1, ["result", 1, "confirm"], ["access_refused", 1, "confirm"]],
     ["disputed", "not_reported", null, 1, ["result", 1, "dispute"], ["result", 1]],

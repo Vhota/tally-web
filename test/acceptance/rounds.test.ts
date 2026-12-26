@@ -154,12 +154,12 @@ describe("practice", () => {
     const loose = await upload(tally, collector);
     const mine = await sent(tally, collector, result(tally, "N1", [attached]));
     const theirs = await sendResult(tally, collector2, "S1");
-    expect((await list(owner, tally)).progress).toEqual({ stations: 5, reported: 2, verified: 0, waiting: 2, disputed: 0 });
+    expect((await list(owner, tally)).progress).toEqual({ stations: 5, reported: 2, verified: 0, repeated: 0, waiting: 2, disputed: 0 });
     ok(await getPhoto(tally, owner, attached));
 
     ok(await move(owner, tally.id, "practice", next));
     const gone = async () => {
-      expect(await list(owner, tally)).toEqual({ submissions: [], nextCursor: null, progress: { stations: 5, reported: 0, verified: 0, waiting: 0, disputed: 0 } });
+      expect(await list(owner, tally)).toEqual({ submissions: [], nextCursor: null, progress: { stations: 5, reported: 0, verified: 0, repeated: 0, waiting: 0, disputed: 0 } });
       for (const id of [mine, theirs]) fails(await owner.get(`${submissionsPath(tally)}/${id}`), 404, "not_found");
       for (const id of [attached, loose]) fails(await getPhoto(tally, owner, id), 404, "not_found");
     };

@@ -40,8 +40,9 @@ export const utf8 = (text: string) => new TextEncoder().encode(text);
 
 export const move = (by: User, tallyId: string, from: unknown, to: unknown) => by.post(`/api/tallies/${tallyId}/status`, { from, to });
 
+/** N1 has voters enough for a result in every stream. */
 export const readyStations = (): Row[] => [
-  row(0, ["North", "Alpha"], "N1", { registeredVoters: 1000, latitude: -26, longitude: 28, streams: 100 }),
+  row(0, ["North", "Alpha"], "N1", { registeredVoters: 100_000, latitude: -26, longitude: 28, streams: 100 }),
   row(1, ["North", "Alpha"], "N2", { registeredVoters: 500, latitude: -26.5, longitude: 28.5, streams: 2 }),
   row(2, ["North", "Beta"], "N3"),
   row(3, ["South", "Gamma"], "S1", { registeredVoters: 800, latitude: -30, longitude: 25, streams: 3 }),

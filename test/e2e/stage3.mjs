@@ -67,6 +67,8 @@ try {
   assert.ok(await button(checker, "The figures are right").isDisabled());
   assert.equal(await checker.getByText("Sipho K").count(), 0);
   await checker.getByLabel("I compared every figure with the photo").check();
+  assert.ok(await button(checker, "The figures are right").isDisabled());
+  await checker.getByLabel("No, everyone may see them").check();
   await shot(checker, "30-check-by-eye");
   await button(checker, "The figures are right").click();
 
@@ -119,7 +121,18 @@ try {
   await button(checker, "Next result").click();
   await checker.getByRole("heading", { name: "Nothing to check right now" }).waitFor();
 
-  // The owner settles it, and everything is in the log.
+  // A corrected figure counts once someone else has confirmed it, and never when the same person says so twice.
+  await checker.goto(`${base}/tallies/${tally.id}/results/${river}`);
+  await checker.getByText("You corrected these figures, so someone else has to confirm them.").waitFor();
+  assert.equal(await button(checker, "The figures are right").count(), 0);
+  await owner.goto(`${base}/tallies/${tally.id}/results/${river}`);
+  await owner.getByLabel("I compared the figures that are not clear with the photo").check();
+  await owner.getByLabel("Yes, keep them within the team").check();
+  await shot(owner, "39-confirm-correction");
+  await button(owner, "The figures are right").click();
+  await owner.getByText("Only your team can see the photos.").waitFor();
+
+  // The owner settles the other one, and everything is in the log.
   await owner.goto(`${base}/tallies/${tally.id}/results`);
   await owner.getByText("3 verified, 0 to check, 1 with a manager.").waitFor();
   await shot(owner, "34-results-states");

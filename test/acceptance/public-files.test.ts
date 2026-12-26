@@ -51,12 +51,13 @@ beforeAll(async () => {
   };
   // Not in the order in which the files must list them.
   const third = await send("007", 1, [7, 8, 15, null, 15]);
-  await decided(checker, tally, third.id, "confirm", { reason });
+  await decided(checker, tally, third.id, "confirm", { reason, photosPublic: true });
   const second = await send("-1", 2, [1, 2, 3, 0, 3]);
-  await decided(manager, tally, second.id, "confirm", { reason });
+  await decided(manager, tally, second.id, "confirm", { reason, photosPublic: true });
   const first = await send("-1", 1, [1100, 50, 1100, 1, 1101]);
   await decided(checker, tally, first.id, "dispute", { reason });
   await decided(manager, tally, first.id, "correct", { ...asFigures(tally.president, [1700, 50, 1100, 1, 1101]), reason: correctionReason });
+  await decided(checker, tally, first.id, "confirm", { reason, photosPublic: true });
   verified = { first, second, third };
 
   const waiting = await send("P", 1, [9, 9, 18, 0, 18]);
@@ -65,7 +66,7 @@ beforeAll(async () => {
   const rejected = await send("P", 1, [9, 9, 18, 0, 18]);
   await decided(manager, tally, rejected.id, "reject", { reason });
   const withdrawn = await send("A;2", 1, [9, 9, 18, 0, 18]);
-  await decided(manager, tally, withdrawn.id, "confirm", { reason });
+  await decided(manager, tally, withdrawn.id, "confirm", { reason, photosPublic: true });
   await decided(manager, tally, withdrawn.id, "reject", { reason });
   await decided(checker, tally, await sent(tally, collector, report(tally, "P", "not_opened", { note: `${PRIVATE} note` })), "confirm", { reason });
   hidden = { waiting: waiting.photo, disputed: disputed.photo, rejected: rejected.photo, withdrawn: withdrawn.photo, unattached: await upload(tally, collector) };
@@ -238,7 +239,7 @@ it("an unchanged answer is not sent again, and a rejected result disappears ever
   const live = await openTally(crew, tally.teamId, LEVELS, STATIONS, [{ name: "President" }]);
   const kept = await verifiedForm(live, collector, "007", 1, [1, 2, 3, 0, 3]);
   const wrong = await sendForm(live, collector, "P", 1, [100, 200, 300, 0, 300]);
-  await decided(owner, live, wrong.id, "confirm");
+  await decided(owner, live, wrong.id, "confirm", { photosPublic: true });
   await publish(live);
   const path = (rest: string) => publicPath(live.id, rest);
   const before = await read(path("/results"));

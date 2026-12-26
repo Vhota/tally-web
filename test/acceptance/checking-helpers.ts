@@ -5,7 +5,7 @@ import { type BytesRes, one, type Ready, sendBytes, sendResult, submissionsPath,
 
 export type Action = "confirm" | "correct" | "dispute" | "reject";
 export const ACTIONS: Action[] = ["confirm", "correct", "dispute", "reject"];
-export type State = "waiting" | "verified" | "disputed" | "rejected";
+export type State = "waiting" | "verified" | "repeated" | "disputed" | "rejected";
 export const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
 
 type Tally = { id: string };
@@ -34,17 +34,26 @@ export const decision = (tally: Ready, action: Action, version: unknown, change:
   ...change,
 });
 
+/** The figures that stand, as `figures()` gives them. */
+export function standing(submission: Json): Json {
+  const at = (field: string) => submission.comparison.find((row: Json) => row.field === field).standing;
+  return {
+    votes: Object.fromEntries(submission.votes.map((vote: Json) => [vote.candidateId, at(vote.candidateId)])),
+    valid: at("valid"), rejected: at("rejected"), cast: at("cast"),
+  };
+}
+
 /** Looks at the submission and decides at once. `reader` looks instead when the person deciding may not. */
 export async function decide(by: User, tally: Ready, id: string, action: Action, change: object = {}, reader: User = by): Promise<Res> {
   const { version } = await one(reader, tally, id);
   return by.post(decisionsPath(tally, id), decision(tally, action, version, change));
 }
 
-const RESULT: Record<Action, State> = { confirm: "verified", correct: "verified", dispute: "disputed", reject: "rejected" };
+const RESULT: Record<Action, State> = { confirm: "verified", correct: "waiting", dispute: "disputed", reject: "rejected" };
 /** A decision that must be accepted. */
-export async function decided(by: User, tally: Ready, id: string, action: Action, change: object = {}): Promise<Json> {
+export async function decided(by: User, tally: Ready, id: string, action: Action, change: object = {}, status = RESULT[action]): Promise<Json> {
   const body = ok(await decide(by, tally, id, action, change), 201);
-  expect(body).toEqual({ status: RESULT[action], version: expect.any(String) });
+  expect(body).toEqual({ status, version: expect.any(String) });
   return body;
 }
 
@@ -56,7 +65,12 @@ export const newForm = (tally: Ready, collector: User, change: Record<string, un
 /** Brings a new result into a state, decided by the owner. */
 export async function inState(tally: Ready, collector: User, state: State): Promise<string> {
   const id = await newForm(tally, collector);
-  const action = ({ verified: "confirm", disputed: "dispute", rejected: "reject" } as const)[state as Exclude<State, "waiting">];
+  if (state === "repeated") {
+    await decided(tally.owner, tally, await sendResult(tally, collector, "N1", { stream: (await one(tally.owner, tally, id)).stream }), "confirm");
+    await decided(tally.owner, tally, id, "confirm", {}, "repeated");
+    return id;
+  }
+  const action = ({ verified: "confirm", disputed: "dispute", rejected: "reject" } as const)[state as Exclude<State, "waiting" | "repeated">];
   if (action) await decided(tally.owner, tally, id, action);
   return id;
 }

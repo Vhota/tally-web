@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { addMember, type Crew, fails, type Json, ok, type Role, registerCrew, teamFor, User } from "./helpers";
 import { list, one, readyTally, report, sendResult, sent, stalled, submissionsPath, utf8, votes } from "./collecting-helpers";
 import {
-  type Action, ACTIONS, askNext, corrected, decide, decided, decision, decisionsPath, figures, inState, ISO, newForm, type State, typed,
+  type Action, ACTIONS, askNext, corrected, decide, decided, decision, decisionsPath, figures, inState, ISO, newForm, standing, type State, typed,
 } from "./checking-helpers";
 
 let crew: Crew;
@@ -23,15 +23,15 @@ describe("one submission", () => {
     const id = await newForm(tally, collector, { rejected: null });
     for (const user of [owner, checker]) {
       const seen = await one(user, tally, id);
-      expect(seen).toMatchObject({ status: "waiting", mine: false, reading: { state: "off", readAt: null }, counted: null, decisions: [] });
+      expect(seen).toMatchObject({ status: "waiting", mine: false, myCorrection: false, reading: { state: "off", readAt: null }, counted: null, others: [], photosPublic: false, decisions: [] });
       expect(typeof seen.version).toBe("string");
       expect(seen.version).not.toBe("");
       expect(seen.comparison).toEqual([
-        { field: a, typed: 120, read: null, state: "unclear" },
-        { field: b, typed: 180, read: null, state: "unclear" },
-        { field: "valid", typed: 300, read: null, state: "unclear" },
-        { field: "rejected", typed: null, read: null, state: "unclear" },
-        { field: "cast", typed: 304, read: null, state: "unclear" },
+        { field: a, typed: 120, standing: 120, read: null, state: "unclear" },
+        { field: b, typed: 180, standing: 180, read: null, state: "unclear" },
+        { field: "valid", typed: 300, standing: 300, read: null, state: "unclear" },
+        { field: "rejected", typed: null, standing: null, read: null, state: "unclear" },
+        { field: "cast", typed: 304, standing: 304, read: null, state: "unclear" },
       ]);
     }
   });
@@ -53,14 +53,14 @@ describe("one submission", () => {
 
 describe("who can decide what", () => {
   const allowed = (state: State, role: Role, action: Action): State | 403 | 409 => {
-    if (role === "checker" && (action === "reject" || state === "disputed" || state === "verified")) return 403;
+    if (role === "checker" && (action === "reject" || state !== "waiting" && state !== "rejected")) return 403;
     if (state === "rejected") return 409;
     if (state === "disputed" && action === "dispute") return 409;
-    if (state === "verified" && (action === "confirm" || action === "dispute")) return 409;
-    return ({ confirm: "verified", correct: "verified", dispute: "disputed", reject: "rejected" } as const)[action];
+    if ((state === "verified" || state === "repeated") && (action === "confirm" || action === "dispute")) return 409;
+    return ({ confirm: "verified", correct: "waiting", dispute: "disputed", reject: "rejected" } as const)[action];
   };
 
-  it.each(["waiting", "disputed", "verified", "rejected"] as const)("from %s", async (state) => {
+  it.each(["waiting", "disputed", "verified", "repeated", "rejected"] as const)("from %s", async (state) => {
     const tally = await readyTally(crew, teamId);
     let id = await inState(tally, crew.collector, state);
     for (const role of ["owner", "manager", "checker"] as const) {
@@ -82,7 +82,9 @@ describe("who can decide what", () => {
         expect(res.body, hint).toEqual({ status: expected, version: after.version });
         expect(after.version, hint).not.toBe(before.version);
         expect(after.status, hint).toBe(expected);
-        expect(after.counted, hint).toEqual(expected !== "verified" ? null : action === "correct" ? corrected(tally) : typed(tally));
+        expect(after.counted, hint).toEqual(expected === "verified" ? typed(tally) : null);
+        expect(standing(after), hint).toEqual(action === "correct" ? corrected(tally) : typed(tally));
+        expect(after.myCorrection, hint).toBe(action === "correct");
         expect(after.decisions, hint).toHaveLength(before.decisions.length + 1);
         expect(after.decisions.at(-1), hint).toMatchObject({ action, reason: "Compared with the form", at: expect.stringMatching(ISO) });
         id = await inState(tally, crew.collector, state);
@@ -114,7 +116,7 @@ describe("who can decide what", () => {
     const team = await teamFor(crew);
     const tally = await readyTally(crew, team);
     const own: Record<string, string> = {};
-    for (const state of ["waiting", "disputed", "verified"] as const) own[state] = await inState(tally, collector, state);
+    for (const state of ["waiting", "disputed", "verified", "repeated"] as const) own[state] = await inState(tally, collector, state);
     const others = [await sendResult(tally, collector2, "S1", { stream: 1 }), await sendResult(tally, collector2, "S1", { stream: 2 })];
 
     const refusedEverywhere = async (role: string) => {
@@ -124,7 +126,7 @@ describe("who can decide what", () => {
         for (const action of ACTIONS) {
           const res = await decide(collector, tally, id, action);
           // In some states another rule stands in the way as well, and the contract does not say which one is told.
-          const clear = state === "verified" ? action === "correct" || action === "reject" : state === "waiting" || action !== "dispute";
+          const clear = state === "verified" || state === "repeated" ? action === "correct" || action === "reject" : state === "waiting" || action !== "dispute";
           expect(clear ? [403] : [403, 409], `${role} ${action} own ${state}: ${res.text}`).toContain(res.status);
         }
         expect(await one(collector, tally, id)).toEqual(before);
@@ -205,13 +207,15 @@ describe("two people at once", () => {
     expect(await one(manager, tally, id)).toEqual(disputed);
 
     await decided(owner, tally, id, "correct");
+    const waiting = await one(manager, tally, id);
+    await decided(manager, tally, id, "confirm");
     const verified = await one(manager, tally, id);
-    for (const version of [old, disputed.version]) {
+    for (const version of [old, disputed.version, waiting.version]) {
       fails(await manager.post(decisionsPath(tally, id), decision(tally, "correct", version, figures(tally, 9, 9, 18, 0, 18))), 409, "conflict");
       fails(await manager.post(decisionsPath(tally, id), decision(tally, "reject", version)), 409, "conflict");
     }
     expect(await one(manager, tally, id)).toEqual(verified);
-    expect(new Set([old, disputed.version, verified.version]).size).toBe(3);
+    expect(new Set([old, disputed.version, waiting.version, verified.version]).size).toBe(4);
   });
 });
 
@@ -269,7 +273,7 @@ describe("what a decision must hold", () => {
   });
 
   it("in a correction, every figure under the rules of a submission", async () => {
-    const { checker, collector } = crew;
+    const { owner, checker, collector } = crew;
     const tally = await readyTally(crew, teamId);
     let id = await newForm(tally, collector);
     const before = await one(checker, tally, id);
@@ -295,6 +299,8 @@ describe("what a decision must hold", () => {
 
     for (const good of [figures(tally, 0, 0, 0, 0, 0), figures(tally, 1e8, 1e8, 1e8, 1e8, 1e8), figures(tally, 120, 180, null, null, null)]) {
       await decided(checker, tally, id, "correct", good);
+      expect(standing(await one(checker, tally, id))).toEqual(good);
+      await decided(owner, tally, id, "confirm");
       expect((await one(checker, tally, id)).counted).toEqual(good);
       id = await newForm(tally, collector);
     }
@@ -322,37 +328,43 @@ describe("corrections", () => {
     const [a, b] = tally.president.candidates.map((candidate: Json) => candidate.id);
     const id = await newForm(tally, collector);
     const start = await one(owner, tally, id);
-    const steps: [User, object, Json[]][] = [
-      [checker, figures(tally, 121, 180, 301, 4, 305), [
+    const steps: [User, User, object, Json[]][] = [
+      [checker, manager, figures(tally, 121, 180, 301, 4, 305), [
         { field: a, from: 120, to: 121 }, { field: "valid", from: 300, to: 301 }, { field: "cast", from: 304, to: 305 },
       ]],
       // From here on the figures that stand are the corrected ones.
-      [manager, figures(tally, 121, 181, 302, null, 305), [
+      [manager, owner, figures(tally, 121, 181, 302, null, 305), [
         { field: b, from: 180, to: 181 }, { field: "valid", from: 301, to: 302 }, { field: "rejected", from: 4, to: null },
       ]],
       // Back to what the collector typed, which is a change by now.
-      [owner, typed(tally), [
+      [owner, checker, typed(tally), [
         { field: a, from: 121, to: 120 }, { field: b, from: 181, to: 180 }, { field: "valid", from: 302, to: 300 },
         { field: "rejected", from: null, to: 4 }, { field: "cast", from: 305, to: 304 },
       ]],
     ];
-    for (const [i, [user, figuresNow, changes]] of steps.entries()) {
+    for (const [i, [user, second, figuresNow, changes]] of steps.entries()) {
       await decided(user, tally, id, "correct", { ...figuresNow, reason: `Step ${i}` });
       const seen = await one(owner, tally, id);
-      expect(seen.counted).toEqual(figuresNow);
-      expect(seen.decisions).toHaveLength(i + 1);
-      const last = seen.decisions[i];
+      expect(seen).toMatchObject({ status: "waiting", counted: null });
+      expect(standing(seen)).toEqual(figuresNow);
+      expect(seen.decisions).toHaveLength(2 * i + 1);
+      const last = seen.decisions.at(-1);
       expect(last).toMatchObject({ action: "correct", reason: `Step ${i}`, by: { id: user.id, displayName: user.displayName } });
       expect(byField(last.changes)).toEqual(byField(changes));
-      for (const key of ["votes", "valid", "rejected", "cast", "comparison"]) expect(seen[key], key).toEqual(start[key]);
+      for (const key of ["votes", "valid", "rejected", "cast"]) expect(seen[key], key).toEqual(start[key]);
+      const read = (submission: Json) => submission.comparison.map(({ standing: _, ...rest }: Json) => rest);
+      expect(read(seen)).toEqual(read(start));
+      fails(await decide(owner, tally, id, "correct", figuresNow), 400, "invalid");
+      await decided(second, tally, id, "confirm", { reason: `Confirmed ${i}` });
+      expect((await one(owner, tally, id)).counted).toEqual(figuresNow);
       fails(await decide(owner, tally, id, "correct", figuresNow), 400, "invalid");
     }
 
     await decided(manager, tally, id, "reject", { reason: "Wrong station" });
     const end = await one(owner, tally, id);
     expect(end).toMatchObject({ status: "rejected", counted: null, votes: start.votes, valid: 300, rejected: 4, cast: 304 });
-    expect(end.decisions.map((entry: Json) => entry.reason)).toEqual(["Step 0", "Step 1", "Step 2", "Wrong station"]);
-    expect(end.decisions[3].changes).toEqual([]);
+    expect(end.decisions.map((entry: Json) => entry.reason)).toEqual(["Step 0", "Confirmed 0", "Step 1", "Confirmed 1", "Step 2", "Confirmed 2", "Wrong station"]);
+    expect(end.decisions.at(-1).changes).toEqual([]);
     const times = end.decisions.map((entry: Json) => entry.at);
     expect([...times].sort()).toEqual(times);
   });
@@ -365,30 +377,33 @@ describe("corrections", () => {
     await decided(checker, tally, id, "dispute");
     fails(await decide(manager, tally, id, "correct", same), 400, "invalid");
     await decided(manager, tally, id, "correct", { ...same, rejected: 0 });
+    await decided(checker, tally, id, "confirm");
     const seen = await one(manager, tally, id);
     expect(seen.counted).toEqual({ ...same, rejected: 0 });
-    expect(seen.decisions.map((entry: Json) => entry.changes)).toEqual([[], [{ field: "rejected", from: null, to: 0 }]]);
+    expect(seen.decisions.map((entry: Json) => entry.changes)).toEqual([[], [{ field: "rejected", from: null, to: 0 }], []]);
   });
 });
 
 describe("one verified result for each form", () => {
-  it("a second one waits until the first is rejected", async () => {
+  it("a second one with other figures waits until the first is rejected", async () => {
     const { owner, manager, checker, collector, collector2 } = crew;
     const tally = await readyTally(crew, teamId);
     const first = await sendResult(tally, collector, "N1");
-    const second = await sendResult(tally, collector2, "N1");
+    const second = await sendResult(tally, collector2, "N1", figures(tally, 130, 180, 310, 4, 314));
     const third = await sent(tally, collector, report(tally, "N1", "no_form"));
     await decided(checker, tally, first, "confirm");
     const before = await one(owner, tally, second);
-    for (const user of [owner, checker]) {
-      for (const action of ["confirm", "correct"] as const) fails(await decide(user, tally, second, action), 409, "conflict");
-    }
+    for (const user of [owner, checker]) fails(await decide(user, tally, second, "confirm"), 409, "conflict");
     fails(await decide(owner, tally, third, "confirm"), 409, "conflict");
     expect(await one(owner, tally, second)).toEqual(before);
     // The verified one is not in its own way, and doubting the second one is still possible.
     await decided(manager, tally, first, "correct");
+    await decided(checker, tally, first, "confirm");
     await decided(checker, tally, second, "dispute");
-    for (const action of ["confirm", "correct"] as const) fails(await decide(manager, tally, second, action), 409, "conflict");
+    fails(await decide(manager, tally, second, "confirm"), 409, "conflict");
+    // A correction does not help while the figures are still others.
+    await decided(manager, tally, second, "correct", figures(tally, 131, 180, 311, 4, 315));
+    for (const user of [owner, checker]) fails(await decide(user, tally, second, "confirm"), 409, "conflict");
 
     // Another stream, contest or station is another form.
     for (const [code, change] of [["N1", { stream: 2 }], ["N1", { contestId: tally.mayor.id, votes: votes(tally.mayor, 120, 180) }], ["N2", {}]] as const) {
@@ -396,25 +411,26 @@ describe("one verified result for each form", () => {
     }
 
     await decided(manager, tally, first, "reject");
-    await decided(manager, tally, second, "confirm");
+    await decided(owner, tally, second, "confirm");
     fails(await decide(owner, tally, third, "confirm"), 409, "conflict");
     expect((await list(owner, tally)).progress).toMatchObject({ verified: 4, waiting: 1, disputed: 0 });
   });
 
-  it("holds when two are verified at the same moment", async () => {
-    const { owner, manager, collector, collector2 } = crew;
+  it("holds when two with other figures are verified at the same moment", async () => {
+    const { owner, manager, checker, collector, collector2 } = crew;
     const tally = await readyTally(crew, teamId);
-    for (const [stream, second] of (["confirm", "correct", "confirm", "correct"] as const).entries()) {
-      const ids = [await sendResult(tally, collector, "N1", { stream: stream + 1 }), await sendResult(tally, collector2, "N1", { stream: stream + 1 })];
+    for (const [stream, changed] of [false, true, false, true].entries()) {
+      const ids = [await sendResult(tally, collector, "N1", { stream: stream + 1 }), await sendResult(tally, collector2, "N1", { stream: stream + 1, ...(changed ? {} : corrected(tally)) })];
+      if (changed) await decided(checker, tally, ids[1]!, "correct");
       const versions = await Promise.all(ids.map(async (id) => (await one(owner, tally, id)).version));
       const answers = await Promise.all([
         owner.post(decisionsPath(tally, ids[0]!), decision(tally, "confirm", versions[0])),
-        manager.post(decisionsPath(tally, ids[1]!), decision(tally, second, versions[1])),
+        manager.post(decisionsPath(tally, ids[1]!), decision(tally, "confirm", versions[1])),
       ]);
       expect(answers.map((res) => res.status).sort()).toEqual([201, 409]);
       const seen = await Promise.all(ids.map((id) => one(owner, tally, id)));
       expect(seen.map((s) => s.status)).toEqual(answers.map((res) => (res.status === 201 ? "verified" : "waiting")));
-      expect(seen.map((s) => s.decisions.length).sort()).toEqual([0, 1]);
+      expect(seen.flatMap((s) => s.decisions).filter((entry) => entry.action === "confirm")).toHaveLength(1);
     }
   });
 
@@ -436,7 +452,7 @@ it("a checker is never shown who sent something or who decided", async () => {
   const { owner, manager, checker, collector, collector2 } = crew;
   const tally = await readyTally(crew, teamId);
   const id = await sendResult(tally, collector, "N1");
-  const other = await sendResult(tally, collector2, "N1");
+  const other = await sendResult(tally, collector2, "N1", { cast: 305 });
   const answers = [await askNext(checker, tally)];
   answers.push(await decide(checker, tally, id, "confirm"));
   // One refused because of what someone else decided, and one because of what someone else changed.

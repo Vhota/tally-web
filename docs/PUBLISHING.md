@@ -39,8 +39,8 @@ For one contest, a station is in the first of these states that fits. Rejected s
 
 | `state` | When |
 | --- | --- |
+| `disputed` | a submission is disputed, also when every stream has a verified result |
 | `verified` | every stream has a verified result |
-| `disputed` | a submission is disputed |
 | `checking` | a submission waits for a check |
 | `partly` | some streams have a verified result, but not all |
 | `no_form` | a verified report says that no form was posted, access was refused or the station did not open |
@@ -56,7 +56,8 @@ A report about a whole station counts for every contest held there.
 - `contests` is `[{id, name}]` in order. `contest` is the one shown: `{id, name, candidates: [{id, name, party}]}` in ballot order.
 - `path` is `[{id, name}]` from the largest area down to `areaId`, and `[]` without one.
 - `stations` is `{total, verified, disputed, checking, partly, no_form, not_reported}`: how many stations of this contest in this area are in each state. The six add up to `total`.
-- `totals` is `{votes: {candidateId: number}, valid, rejected, cast, forms}`: the sums of the figures that count, over every verified result here, `forms` of them. Every candidate is in `votes`. A total that a form does not show adds nothing.
+- `totals` is `{votes: {candidateId: number}, valid, rejected, cast, forms, stations, missing: {valid, rejected, cast}}`: the sums of the figures that count, over every verified result here. There are `forms` of them, from `stations` different stations. Every candidate is in `votes`. A total that a form does not show adds nothing, and `missing` says how many forms do not show it.
+- **The totals hold every verified form**, also of a station where another stream is still missing or something is disputed. So `totals.stations` can be more than `stations.verified`, and the page and the widget then say how many of these stations are not finished. They also say when a total misses forms.
 - `areas` is `[{id, name, total, verified, votes}]`, sorted by name: the areas one level down that hold this contest, or `[]` at the lowest areas. `total` and `verified` count stations. For a contest held in one area, the first areas are the ones inside it, and `path` still starts from the largest area when `areaId` is given.
 - `areasLevel` is the name of the level that `areas` are on, such as `District`, or `null` when there are none.
 - `latest` is the first 10 entries of the feed for this contest, whatever the area.
@@ -66,22 +67,24 @@ A report about a whole station counts for every contest held there.
 
 An entry of the list is `{id, code, name, areaPath, state, votes}` in the order of the station list. `votes` is `{candidateId: number}` over its verified results, or `null` when there is none. `code` finds the station with exactly that code, ignoring case, and the list is empty when the contest is not held there.
 
-`station` is `{id, code, name, registeredVoters, areaPath, state, noForm, forms}`:
+`station` is `{id, code, name, registeredVoters, areaPath, state, noForm, errors, forms}`:
+
+- `errors` is `["station_more_votes_than_voters"]` when the verified results of two or more streams have more votes cast together than there are registered voters, and `[]` otherwise.
 
 - `noForm` is `no_form`, `access_refused` or `not_opened`, the most recently verified, when `state` is `no_form`, and `null` otherwise.
-- `forms` has every verified result, by stream: `{stream, votes, valid, rejected, cast, errors, corrections, photos, verifiedAt}`.
-- `verifiedAt` is when the figures that count were last confirmed or corrected.
+- `forms` has every verified result, by stream: `{stream, votes, valid, rejected, cast, errors, corrections, photos, photosWithheld, verifiedAt}`.
+- `verifiedAt` is when the figures that count were confirmed.
 - `errors` lists what does not fit on the form itself, worked out from the figures that count: `votes_do_not_add_up`, `totals_do_not_add_up`, `more_votes_than_voters`, `total_missing`.
 - `corrections` is `[{changes: [{field, from, to}], reason, at}]`, oldest first. **The reason for a correction is public.** The screen says so to the person who writes it.
-- `photos` is `[{id}]`.
+- `photos` is `[{id}]`, and `[]` when they are not public. `photosWithheld` is then `true`, and `false` otherwise: the team found a face or a private detail in them, or has not said that there is none.
 
 ### `feed`
 
-Verified results, the most recently verified or corrected first: `{station: {id, code, name}, stream, verifiedAt, corrected}`. A result that is rejected later disappears.
+Verified results, the most recently verified first: `{station: {id, code, name}, stream, verifiedAt, corrected}`. A result that is rejected later disappears.
 
 ### `photos`
 
-Only photos of verified submissions, and only while they are verified. They hold no place, time or device.
+Only photos of verified results that were found fit to show (`photosPublic` in [CHECKING.md](CHECKING.md)), and only while both are so. They hold no place, time or device.
 
 ### `download`
 

@@ -139,10 +139,10 @@ export async function sendForm(tally: OpenTally, by: User, code: string, stream:
   return { id, photo };
 }
 
-/** Sends a form and confirms it. */
+/** Sends a form and confirms it, with photos that anyone may see. */
 export async function verifiedForm(tally: OpenTally, by: User, code: string, stream: number, figures: Figures, contest: Json = tally.president): Promise<Sent> {
   const form = await sendForm(tally, by, code, stream, figures, contest);
-  await decided(tally.owner, tally, form.id, "confirm");
+  await decided(tally.owner, tally, form.id, "confirm", { photosPublic: true });
   return form;
 }
 

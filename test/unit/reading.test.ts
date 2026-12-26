@@ -149,6 +149,15 @@ describe("checking a figure that was read differently", () => {
       for (const action of ["confirm", "correct"] as const) expect(fails(await send(action, { resolved }), 400, "invalid").field, `${action} ${resolved}`).toBe("resolved");
     }
     ok(await send("correct", { ...corrected(tally), resolved: [valid, first] }), 201);
+
+    // The next person looks at the corrected figures, and at where the photo still differs from those.
+    const again = await one(crew.owner, tally, id);
+    expect(again.comparison[0]).toEqual({ field: first, typed: 120, standing: 121, read: 150, state: "different" });
+    const confirm = (resolved: string[]) => crew.owner.post(decisionsPath(tally, id), decision(tally, "confirm", again.version, { comparedByEye: undefined, resolved }));
+    const left = again.comparison.filter((row: Json) => row.state === "different").map((row: Json) => row.field);
+    expect(left).toEqual([first, valid, "cast"]);
+    expect(fails(await confirm([first, valid]), 400, "invalid").field).toBe("resolved");
+    ok(await confirm(left), 201);
   });
 });
 

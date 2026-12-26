@@ -107,7 +107,7 @@ describe("what is noted", () => {
     const { name } = ok(await owner.get(team)).team;
     const details = ok(await owner.get(path)).tally;
     const id = await sendResult(tally, collector, "N1");
-    const twin = await sendResult(tally, collector2, "N1");
+    const twin = await sendResult(tally, collector2, "N1", { cast: 305 });
     const stale = (await one(owner, tally, id)).version;
     await decided(checker, tally, id, "confirm");
     const { invitation, token } = await invite(owner, teamId, "checker", { maxUses: 2 });

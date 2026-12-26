@@ -11,16 +11,19 @@ let site;
 try {
   const owner = await person({ width: 1100, height: 900 });
   const collector = await person({ width: 390, height: 800 });
+  const checker = await person({ width: 1100, height: 900 });
   const visitor = await person({ width: 360, height: 740 });
-  for (const [page, name, shown] of [[owner, "boss4", "Thandi M"], [collector, "field4", "Sipho K"]]) {
+  for (const [page, name, shown] of [[owner, "boss4", "Thandi M"], [checker, "check4", "Lindiwe D"], [collector, "field4", "Sipho K"]]) {
     await page.goto(base);
     await button(page, "Create an account").click();
     await register(page, `${name}-${id}`, shown);
     await page.getByRole("heading", { name: "Start a team, or join one" }).waitFor();
   }
   const { team } = await call(owner, "POST", "/teams", { name: "Open Count Network" });
-  const { token } = await call(owner, "POST", `/teams/${team.id}/invitations`, { role: "collector" });
-  await call(collector, "POST", "/invitations/accept", { token });
+  for (const [page, role] of [[checker, "checker"], [collector, "collector"]]) {
+    const { token } = await call(owner, "POST", `/teams/${team.id}/invitations`, { role });
+    await call(page, "POST", "/invitations/accept", { token });
+  }
   const { tally } = await call(owner, "POST", `/teams/${team.id}/tallies`, { name: "2027 general election", country: "ZA", electionDate: "2027-05-12", levels: ["Province", "Station"] });
   const stations = [["North", "Hill School"], ["North", "River Hall"], ["South", "Market Hall"]].map(([area, name], i) => ({ row: i + 2, areas: [area], code: `0102${i}`, name, registeredVoters: 500 }));
   await call(owner, "POST", `/tallies/${tally.id}/stations/import`, { levels: ["Province", "Station"], stations });
@@ -34,7 +37,7 @@ try {
   const send = async (station, figures) => {
     await collector.goto(`${base}/tallies/${tally.id}`);
     await collector.getByRole("link", { name: new RegExp(station) }).click();
-    await collector.getByRole("link", { name: /Add the result: President/ }).click();
+    await collector.getByRole("link", { name: /(Add the result|Send again): President/ }).click();
     await collector.getByLabel("Take a photo").setInputFiles(photo(await drawForm(collector, { title: station.toUpperCase() })));
     await collector.getByAltText("Photo 1 of the form").waitFor();
     await enter(collector, figures);
@@ -44,8 +47,8 @@ try {
     const { submission } = await call(owner, "GET", `/tallies/${tally.id}/submissions/${submissions[0].id}`);
     return submission;
   };
-  const decide = (submission, body) => call(owner, "POST", `/tallies/${tally.id}/submissions/${submission.id}/decisions`, { version: submission.version, comparedByEye: true, ...body });
-  await decide(await send("Hill School", RIGHT), { action: "confirm" });
+  const decide = (submission, body, by = owner) => call(by, "POST", `/tallies/${tally.id}/submissions/${submission.id}/decisions`, { version: submission.version, comparedByEye: true, ...body });
+  await decide(await send("Hill School", RIGHT), { action: "confirm", photosPublic: true });
 
   // Private until the owner says otherwise.
   const page = `${base}/results/${tally.id}`;
@@ -68,7 +71,9 @@ try {
   // A corrected result reaches the page within 10 seconds, without a reload.
   const river = await send("River Hall", { ...RIGHT, "Ama Mensah": "170", "Total valid votes": "250", "Total votes cast": "254" });
   const [ama, john] = river.votes.map((row) => row.candidateId);
-  await decide(river, { action: "correct", reason: "A 2 was typed as a 7", votes: { [ama]: 120, [john]: 80 }, valid: 200, rejected: 4, cast: 204 });
+  await decide(river, { action: "correct", reason: "A 2 was typed as a 7", votes: { [ama]: 120, [john]: 80 }, valid: 200, rejected: 4, cast: 204 }, checker);
+  const { submission: corrected } = await call(owner, "GET", `/tallies/${tally.id}/submissions/${river.id}`);
+  await decide(corrected, { action: "confirm", photosPublic: true });
   const started = Date.now();
   await visitor.getByText("2 of 3 stations verified").waitFor({ timeout: 10_000 });
   console.log(`A verified result was public after ${((Date.now() - started) / 1000).toFixed(1)} seconds.`);
@@ -112,6 +117,18 @@ try {
 
   await visitor.goto(page);
   await visitor.getByText("2 of 3 stations verified").waitFor();
+
+  // A second report of the same form says something else. The checker sees both, and the public page says that it is not settled.
+  const second = await send("Hill School", { ...RIGHT, "Ama Mensah": "130", "Total valid votes": "210", "Total votes cast": "214" });
+  await checker.goto(`${base}/tallies/${tally.id}/results/${second.id}`);
+  await checker.getByText("Ama Mensah: 130 here, 120 there").waitFor();
+  await shot(checker, "46-two-reports");
+  await button(checker, "Send to a manager").click();
+  await checker.getByLabel("What is wrong?").fill("The two reports differ");
+  await button(checker, "Send").click();
+  await visitor.getByText("1 station in these totals is not finished.").waitFor();
+  await visitor.getByText("1 of 3 stations verified").waitFor();
+  await shot(visitor, "47-unfinished");
   await button(owner, "Make private").click();
   await owner.getByRole("heading", { name: "The results are private" }).waitFor();
   await visitor.getByRole("heading", { name: "No public results here" }).waitFor();

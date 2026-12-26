@@ -8,16 +8,20 @@ export interface Figures {
 }
 export type Flag =
   | "votes_do_not_add_up" | "totals_do_not_add_up" | "more_votes_than_voters" | "total_missing"
-  | "far_from_station" | "photo_reused" | "reported_again";
+  | "far_from_station" | "photo_reused" | "reported_again" | "reports_differ" | "station_more_votes_than_voters";
 
 export const MAX_VOTES = 100_000_000;
 export const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-export function checkFigures({ votes, valid, rejected, cast }: Figures, registeredVoters: number | null): Flag[] {
+/** How many people voted, or the nearest to it that the form shows. */
+export const turnoutOf = ({ votes, valid, rejected, cast }: Figures) => cast ?? (valid ?? sum(votes)) + (rejected ?? 0);
+
+export function checkFigures(figures: Figures, registeredVoters: number | null): Flag[] {
+  const { votes, valid, rejected, cast } = figures;
   const flags: Flag[] = [];
   if (valid !== null && sum(votes) !== valid) flags.push("votes_do_not_add_up");
   if (valid !== null && rejected !== null && cast !== null && valid + rejected !== cast) flags.push("totals_do_not_add_up");
-  if (registeredVoters !== null && (cast ?? (valid ?? sum(votes)) + (rejected ?? 0)) > registeredVoters) flags.push("more_votes_than_voters");
+  if (registeredVoters !== null && turnoutOf(figures) > registeredVoters) flags.push("more_votes_than_voters");
   if (valid === null || rejected === null || cast === null) flags.push("total_missing");
   return flags;
 }

@@ -8,16 +8,21 @@ let teamId: string;
 let tally: Ready;
 /** Each result gets a stream of its own, otherwise all of them would count as reported again. */
 let stream = 0;
+/** Stations with 1,000 voters, each for one result, because the streams of a station are also compared together. */
+const FRESH = Array.from({ length: 40 }, (_, i) => `NF${i + 1}`);
+let used = 0;
+const fresh = () => FRESH[used++]!;
 beforeAll(async () => {
   crew = await registerCrew();
   teamId = await teamFor(crew);
-  const at = (latitude: number, longitude: number) => ({ registeredVoters: 1000, latitude, longitude, streams: 100 });
+  const at = (latitude: number, longitude: number, registeredVoters = 1000) => ({ registeredVoters, latitude, longitude, streams: 100 });
   tally = await readyTally(crew, teamId, "open", [
-    row(0, ["North", "Alpha"], "N1", at(-26, 28)),
+    row(0, ["North", "Alpha"], "N1", at(-26, 28, 100_000)),
     row(1, ["North", "Alpha"], "NNOWHERE", { streams: 100 }),
     row(2, ["North", "Alpha"], "NHIGH", at(60, 10)),
     row(3, ["North", "Alpha"], "NEDGE", at(0, 179.995)),
     row(4, ["South", "Gamma"], "S1", at(-30, 25)),
+    ...FRESH.map((code, i) => row(i + 5, ["North", "Beta"], code, at(-26, 28))),
   ]);
 }, 60_000);
 
@@ -50,14 +55,14 @@ describe("figures", () => {
     ["no cast or rejected, valid over it", { valid: 1001, rejected: null, cast: null }, ["more_votes_than_voters", "total_missing", "votes_do_not_add_up"]],
   ];
   it.each(cases)("%s", async (_, change, flags) => {
-    expect(await flagsFor("N1", change)).toEqual(flags);
+    expect(await flagsFor(fresh(), change)).toEqual(flags);
   });
 
   it("uses the candidates' votes when there are no totals at all", async () => {
     const { president } = tally;
     const none = { valid: null, rejected: null, cast: null };
-    expect(await flagsFor("N1", { ...none, votes: votes(president, 400, 600) })).toEqual(["total_missing"]);
-    expect(await flagsFor("N1", { ...none, votes: votes(president, 400, 601) })).toEqual(["more_votes_than_voters", "total_missing"]);
+    expect(await flagsFor(fresh(), { ...none, votes: votes(president, 400, 600) })).toEqual(["total_missing"]);
+    expect(await flagsFor(fresh(), { ...none, votes: votes(president, 400, 601) })).toEqual(["more_votes_than_voters", "total_missing"]);
   });
 
   it("cannot say there are too many votes when the number of voters is not known", async () => {

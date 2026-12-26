@@ -13,13 +13,15 @@ export const FLAG_TEXT: Record<Flag, string> = {
   far_from_station: "The phone was far from the station.",
   photo_reused: "The same photo was used for another station.",
   reported_again: "This form was reported more than once.",
+  reports_differ: "Another report of this form says something else.",
+  station_more_votes_than_voters: "Together, the forms of this station have more votes than it has registered voters.",
 };
 export const KIND_TEXT: Record<Kind, string> = {
   result: "Result", no_form: "No form was posted", access_refused: "Access was refused", not_opened: "The station did not open",
 };
-export const STATE_TEXT: Record<CheckState, string> = { waiting: "To check", verified: "Verified", disputed: "With a manager", rejected: "Rejected" };
+export const STATE_TEXT: Record<CheckState, string> = { waiting: "To check", verified: "Verified", repeated: "Same as a verified one", disputed: "With a manager", rejected: "Rejected" };
 export const StateTag = ({ state }: { state: CheckState }) =>
-  <span className={`tag ${state === "verified" ? "good" : state === "waiting" ? "" : "warn"}`}>{STATE_TEXT[state]}</span>;
+  <span className={`tag ${state === "verified" ? "good" : state === "waiting" || state === "repeated" ? "" : "warn"}`}>{STATE_TEXT[state]}</span>;
 export const when = (time: string) => new Date(time).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 export const about = (item: Submission) => [item.contest?.name, item.stream && `stream ${item.stream}`].filter(Boolean).join(", ");
 
@@ -34,7 +36,7 @@ export function Results({ tally, role }: { tally: Tally; role: Role }) {
   );
 }
 
-interface Page { submissions: Submission[]; nextCursor: number | null; progress: { stations: number; reported: number; verified: number; waiting: number; disputed: number } }
+interface Page { submissions: Submission[]; nextCursor: number | null; progress: { stations: number; reported: number; verified: number; repeated: number; waiting: number; disputed: number } }
 function ResultList({ tally }: { tally: Tally }) {
   const [flagged, setFlagged] = useState(false);
   const [state, setState] = useState<CheckState | "">("");
@@ -55,7 +57,7 @@ function ResultList({ tally }: { tally: Tally }) {
         return (
           <>
             <div className="title-row"><h2>{number(progress.reported)} of {number(progress.stations)} stations reported</h2><Button onClick={reload}>Refresh</Button></div>
-            <p>{number(progress.verified)} verified, {number(progress.waiting)} to check, {number(progress.disputed)} with a manager.</p>
+            <p>{number(progress.verified)} verified, {number(progress.waiting)} to check, {number(progress.disputed)} with a manager.{progress.repeated > 0 && ` ${number(progress.repeated)} more say the same as a verified one.`}</p>
             <Select label="Show" value={state} onChange={(e) => setState(e.target.value as CheckState | "")}>
               <option value="">Every result</option>
               {Object.entries(STATE_TEXT).map(([value, text]) => <option key={value} value={value}>{text}</option>)}

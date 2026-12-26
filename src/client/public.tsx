@@ -17,16 +17,16 @@ interface Results {
   contest: { id: string; name: string; candidates: Candidate[] };
   path: { id: number; name: string }[];
   stations: Record<State | "total", number>;
-  totals: { votes: Votes; valid: number; rejected: number; cast: number; forms: number };
+  totals: { votes: Votes; valid: number; rejected: number; cast: number; forms: number; stations: number; missing: Record<"valid" | "rejected" | "cast", number> };
   areasLevel: string | null;
   areas: { id: number; name: string; total: number; verified: number; votes: Votes }[];
   latest: FeedEntry[];
 }
 interface StationRow { id: number; code: string; name: string; areaPath: string[]; state: State; votes: Votes | null }
 interface StationDetail extends Omit<StationRow, "votes"> {
-  registeredVoters: number | null; noForm: "no_form" | "access_refused" | "not_opened" | null;
+  registeredVoters: number | null; noForm: "no_form" | "access_refused" | "not_opened" | null; errors: Flag[];
   forms: {
-    stream: number; votes: Votes; valid: number | null; rejected: number | null; cast: number | null; errors: Flag[]; photos: { id: string }[]; verifiedAt: string;
+    stream: number; votes: Votes; valid: number | null; rejected: number | null; cast: number | null; errors: Flag[]; photos: { id: string }[]; photosWithheld: boolean; verifiedAt: string;
     corrections: { changes: { field: string; from: number | null; to: number | null }[]; reason: string; at: string }[];
   }[];
 }
@@ -115,6 +115,10 @@ export function PublicPage() {
   const { tally, contests, contest, path, stations, totals, areasLevel, areas, latest } = data;
   const to = (area?: number, station?: number) => `/results/${tally.id}${station === undefined ? "" : `/${station}`}?${new URLSearchParams({ ...(contestId && { contest: contestId }), ...(area !== undefined && { area: String(area) }) })}`;
   const here = path.at(-1);
+  const total = (field: "valid" | "rejected" | "cast") => {
+    const missing = totals.missing[field];
+    return missing === 0 ? number(totals[field]) : missing === totals.forms ? "Not on the forms" : `${number(totals[field])}, without ${plural(missing, "form")} that ${missing === 1 ? "does" : "do"} not show it`;
+  };
   const file = (format: string) => `/api${base}/download?contestId=${contest.id}&format=${format}`;
   return (
     <Page>
@@ -137,8 +141,9 @@ export function PublicPage() {
             <div><h2>{contest.name}{here && `, ${here.name}`}</h2>{tally.status === "closed" && <p className="muted">Collecting has ended.</p>}</div>
             <Progress stations={stations} />
             <Totals candidates={contest.candidates} votes={totals.votes} />
-            <dl><dt>Valid votes</dt><dd>{number(totals.valid)}</dd><dt>Rejected votes</dt><dd>{number(totals.rejected)}</dd><dt>Votes cast</dt><dd>{number(totals.cast)}</dd></dl>
-            <p className="muted">Added up from {plural(totals.forms, "verified form")}. A second person compared each one with its photo.</p>
+            <dl><dt>Valid votes</dt><dd>{total("valid")}</dd><dt>Rejected votes</dt><dd>{total("rejected")}</dd><dt>Votes cast</dt><dd>{total("cast")}</dd></dl>
+            <Unfinished stations={stations} totals={totals} />
+            <p className="muted">Added up from {plural(totals.forms, "verified form")} of {plural(totals.stations, "station")}. A second person compared each one with its photo.</p>
           </section>
           <section className="card">
             <h2>Stations</h2>
@@ -191,6 +196,11 @@ function FindStation({ base, contestId, link }: { base: string; contestId: strin
 
 function StateTag({ state }: { state: State }) {
   return <span className={`tag ${state === "verified" ? "good" : state === "disputed" ? "warn" : ""}`}>{STATE_TEXT[state]}</span>;
+}
+/** What the totals hold that the number of verified stations does not say. */
+function Unfinished({ stations, totals }: { stations: Results["stations"]; totals: Results["totals"] }) {
+  const open = totals.stations - stations.verified;
+  return open > 0 && <p><strong>{plural(open, "station")} in these totals {open === 1 ? "is" : "are"} not finished.</strong> Another form there is still missing, being checked or disputed.</p>;
 }
 const inWords = (candidates: Candidate[], votes: Votes) => candidates.map(({ id, name }) => `${name} ${number(votes[id] ?? 0)}`).join(", ");
 
@@ -291,12 +301,13 @@ function StationResult({ base, contest, id }: { base: string; contest: Results["
       <div><div className="title-row"><h2>{station.code} {station.name}</h2><StateTag state={station.state} /></div><p className="muted">{station.areaPath.join(", ")}</p></div>
       {station.noForm && <Empty title={KIND_TEXT[station.noForm]}><p>The team's collector reported this, and a second person checked the report.</p></Empty>}
       {!station.noForm && !station.forms.length && <Empty title={STATE_TEXT[station.state]}><p>{station.state === "not_reported" ? "No result has arrived from this station." : "Figures appear here once a second person has verified them."}</p></Empty>}
+      {station.errors.length > 0 && <Alert><strong>Look at these forms with care.</strong> {station.errors.map((flag) => FLAG_TEXT[flag]).join(" ")}</Alert>}
       {station.forms.map((form) => (
         <div className="compare" key={form.stream}>
           <div className="photos">{form.photos.map((photo, i) => {
             const src = `/api${base}/photos/${photo.id}`;
             return <a key={photo.id} href={src} target="_blank" rel="noreferrer"><img src={src} alt={`Photo ${i + 1} of the form for stream ${form.stream}. Opens at full size.`} /></a>;
-          })}</div>
+          })}{form.photosWithheld && <p className="muted">The team keeps the photos of this form private, because they may show a person or a private detail.</p>}</div>
           <section className="card">
             <h3>{contest.name}, stream {form.stream}</h3>
             {form.errors.length > 0 && <div className="wide"><Alert><strong>Error on the form</strong><ul>{form.errors.map((flag) => <li key={flag}>{FLAG_TEXT[flag]}</li>)}</ul><p>The figures are shown as the form has them.</p></Alert></div>}
@@ -360,6 +371,7 @@ export function EmbedPage() {
       {error && <Alert>{error.message} The figures below may be out of date.</Alert>}
       <Progress stations={stations} />
       <Totals candidates={contest.candidates} votes={totals.votes} />
+      <Unfinished stations={stations} totals={totals} />
       <p><a href={`/results/${tally.id}?contest=${contest.id}`} target="_blank" rel="noreferrer">See every station and photo on Vhota</a></p>
     </main>
   );

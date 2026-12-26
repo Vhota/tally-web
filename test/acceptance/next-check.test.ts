@@ -115,8 +115,8 @@ describe("the list", () => {
   it("shows and filters by status, together with the other filters, and counts every status", async () => {
     const { owner, checker, collector, collector2 } = crew;
     const tally = await readyTally(crew, teamId);
-    const counts = (verified: number, waiting: number, disputed: number, reported = 2) => ({ stations: 5, reported, verified, waiting, disputed });
-    expect((await list(checker, tally)).progress).toEqual(counts(0, 0, 0, 0));
+    const counts = (verified: number, repeated: number, waiting: number, disputed: number, reported = 3) => ({ stations: 5, reported, verified, repeated, waiting, disputed });
+    expect((await list(checker, tally)).progress).toEqual(counts(0, 0, 0, 0, 0));
 
     const plain = await inState(tally, collector, "waiting");
     const flagged = await newForm(tally, collector, { cast: 305 });
@@ -125,14 +125,19 @@ describe("the list", () => {
     const disputed = await inState(tally, collector, "disputed");
     const rejected = await inState(tally, collector, "rejected");
 
+    const [counted, repeated] = [await sendResult(tally, collector, "N2"), await sendResult(tally, collector, "N2")];
+    await decided(checker, tally, counted, "confirm");
+    await decided(checker, tally, repeated, "confirm", {}, "repeated");
+
     const all = (await list(checker, tally)).submissions;
     expect(all.map((entry: any) => [entry.id, entry.status])).toEqual([
-      [rejected, "rejected"], [disputed, "disputed"], [verified, "verified"], [south, "waiting"], [flagged, "waiting"], [plain, "waiting"],
+      [repeated, "repeated"], [counted, "verified"], [rejected, "rejected"], [disputed, "disputed"], [verified, "verified"], [south, "waiting"], [flagged, "waiting"], [plain, "waiting"],
     ]);
 
     const expected: [string, string[]][] = [
       ["status=waiting", [south, flagged, plain]],
-      ["status=verified", [verified]],
+      ["status=verified", [counted, verified]],
+      ["status=repeated", [repeated]],
       ["status=disputed", [disputed]],
       ["status=rejected", [rejected]],
       ["status=waiting&flagged=1", [flagged]],
@@ -143,7 +148,7 @@ describe("the list", () => {
     for (const [query, ids] of expected) {
       const body = await list(checker, tally, `?${query}`);
       expect(body.submissions.map((entry: any) => entry.id), query).toEqual(ids);
-      expect(body.progress, query).toEqual(counts(1, 3, 1));
+      expect(body.progress, query).toEqual(counts(2, 1, 3, 1));
     }
 
     const page = await list(owner, tally, "?status=waiting&limit=2");
@@ -157,7 +162,9 @@ describe("the list", () => {
 
     await decided(owner, tally, disputed, "correct");
     await decided(owner, tally, verified, "reject");
-    expect((await list(owner, tally)).progress).toEqual(counts(1, 3, 0));
+    expect((await list(owner, tally)).progress).toEqual(counts(1, 1, 4, 0));
+    await decided(checker, tally, disputed, "confirm");
+    expect((await list(owner, tally)).progress).toEqual(counts(2, 1, 3, 0));
   });
 });
 
@@ -169,12 +176,13 @@ describe("rounds", () => {
     const waiting = await sendResult(tally, collector, "N2");
     expect(await next(checker, tally)).toEqual({ submissionId: verified, waiting: 2 });
     await decided(checker, tally, verified, "correct");
+    await decided(owner, tally, verified, "confirm");
     expect(await next(checker, tally)).toEqual({ submissionId: waiting, waiting: 1 });
     const { version } = await one(checker, tally, waiting);
 
     ok(await move(owner, tally.id, "practice", to));
     expect(await list(owner, tally)).toEqual({
-      submissions: [], nextCursor: null, progress: { stations: 5, reported: 0, verified: 0, waiting: 0, disputed: 0 },
+      submissions: [], nextCursor: null, progress: { stations: 5, reported: 0, verified: 0, repeated: 0, waiting: 0, disputed: 0 },
     });
     for (const id of [verified, waiting]) fails(await owner.get(`/api/tallies/${tally.id}/submissions/${id}`), 404, "not_found");
     fails(await checker.post(decisionsPath(tally, waiting), decision(tally, "confirm", version)), 404, "not_found");
@@ -196,8 +204,10 @@ describe("rounds", () => {
     await decided(checker, tally, ids[0]!, "confirm");
     await decided(checker, tally, ids[1]!, "dispute");
     await decided(manager, tally, ids[1]!, "correct");
+    await decided(owner, tally, ids[1]!, "confirm");
     await decided(manager, tally, ids[0]!, "reject");
     ok(await decide(checker, tally, ids[2]!, "correct"), 201);
-    expect((await list(owner, tally)).progress).toEqual({ stations: 5, reported: 1, verified: 2, waiting: 0, disputed: 0 });
+    await decided(owner, tally, ids[2]!, "confirm");
+    expect((await list(owner, tally)).progress).toEqual({ stations: 5, reported: 1, verified: 2, repeated: 0, waiting: 0, disputed: 0 });
   });
 });

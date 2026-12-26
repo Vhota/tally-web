@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Hono } from "hono";
-import { checkFigures } from "../shared/checks";
-import type { FormFigures } from "../shared/compare";
+import { checkFigures, sum, turnoutOf } from "../shared/checks";
+import { asFigures, type FormFigures } from "../shared/compare";
 import { csvRow } from "../shared/csv";
 import { foldCase } from "../shared/text";
 import { throttle } from "./auth";
@@ -89,7 +89,7 @@ type State = (typeof STATES)[number];
 const reported = (stations = "") => `SELECT station_id, count(*) FILTER (WHERE status = 'verified' AND kind = 'result') AS done, max(status = 'disputed') AS disputed,
     max(status = 'waiting') AS waiting, max(status = 'verified' AND kind <> 'result') AS none
   FROM submissions WHERE tally_id = ?1 AND (contest_id = ?2 OR contest_id IS NULL) AND status <> 'rejected' ${stations && `AND station_id IN (${stations})`} GROUP BY station_id`;
-const STATE = `CASE WHEN r.done >= t.streams THEN 'verified' WHEN r.disputed THEN 'disputed' WHEN r.waiting THEN 'checking' WHEN r.done THEN 'partly'
+const STATE = `CASE WHEN r.disputed THEN 'disputed' WHEN r.done >= t.streams THEN 'verified' WHEN r.waiting THEN 'checking' WHEN r.done THEN 'partly'
   WHEN r.none THEN 'no_form' ELSE 'not_reported' END`;
 const VERIFIED = "s.tally_id = ?1 AND s.contest_id = ?2 AND s.status = 'verified' AND s.kind = 'result'";
 const CORRECTED = "EXISTS (SELECT 1 FROM decisions d WHERE d.submission_id = s.id AND d.action = 'correct')";
@@ -125,7 +125,8 @@ async function addUp(c: Ctx, tally: Published, contests: Contest[], contest: Con
       JOIN stations t ON ${within} AND t.id = r.station_id GROUP BY 1, 2`).bind(...values),
     db.prepare(`SELECT ${below} AS area, v.key AS candidate, sum(v.value) AS votes FROM ${inside}, json_each(s.counted, '$.votes') v WHERE ${VERIFIED} GROUP BY 1, 2`).bind(...values),
     db.prepare(`SELECT count(*) AS forms, coalesce(sum(s.counted ->> 'valid'), 0) AS valid, coalesce(sum(s.counted ->> 'rejected'), 0) AS rejected,
-      coalesce(sum(s.counted ->> 'cast'), 0) AS cast FROM ${inside} WHERE ${VERIFIED}`).bind(...values.slice(0, 5)),
+      coalesce(sum(s.counted ->> 'cast'), 0) AS cast, count(DISTINCT s.station_id) AS stations, count(*) - count(s.counted ->> 'valid') AS noValid,
+      count(*) - count(s.counted ->> 'rejected') AS noRejected, count(*) - count(s.counted ->> 'cast') AS noCast FROM ${inside} WHERE ${VERIFIED}`).bind(...values.slice(0, 5)),
     feedQuery(c, tally, contest, 10),
   ]);
   const current = now!.results[0] as Published | undefined;
@@ -144,13 +145,14 @@ async function addUp(c: Ctx, tally: Published, contests: Contest[], contest: Con
   }
   stations.not_reported = total - STATES.slice(0, -1).reduce((sum, state) => sum + stations[state], 0);
   const path = area ? await pathTo(c, tally, area.id) : [];
+  const { noValid, noRejected, noCast, ...totals } = sums!.results[0];
   const body = {
     tally: aboutTally(current),
     contests: contests.map(({ id, name }) => ({ id, name })),
     contest: { id: contest.id, name: contest.name, candidates: people },
     path,
     stations,
-    totals: { votes: votesIn(), ...sums!.results[0] },
+    totals: { votes: votesIn(), ...totals, missing: { valid: noValid, rejected: noRejected, cast: noCast } },
     areasLevel: areas!.results.length ? (JSON.parse(current.levels) as string[])[areas!.results[0].level] : null,
     areas: areas!.results
       .map((one) => ({ id: one.id, name: one.name, total: Math.min(one.total, total), verified: verified.get(one.id) ?? 0, votes: votesIn(one.id) }))
@@ -221,7 +223,7 @@ export async function snapshot(c: Pick<Ctx, "env" | "executionCtx">, tally: Pick
   return work;
 }
 
-const errorsOf = (figures: FormFigures, registeredVoters: number | null) => checkFigures({ ...figures, votes: Object.values(figures.votes) }, registeredVoters);
+const errorsOf = (figures: FormFigures, registeredVoters: number | null) => checkFigures(asFigures(figures), registeredVoters);
 const inOrder = (candidates: Candidate[], votes: Record<string, number>) => Object.fromEntries(candidates.map(({ id }) => [id, votes[id] ?? 0]));
 
 const DOWNLOAD_PAGE = 1000;
@@ -340,10 +342,10 @@ export const publicResults = new Hono<App>()
       const [now, states, verified, corrections, photos, none, candidates] = await db.batch<any>([
         db.prepare("SELECT revision FROM tallies WHERE id = ?").bind(tally.id),
         stateQuery(c, tally, contest, [station.id]),
-        db.prepare(`SELECT s.id, s.stream, s.counted, s.verified_at AS verifiedAt FROM submissions s WHERE ${VERIFIED} AND s.station_id = ?3 ORDER BY s.stream`).bind(tally.id, contest.id, station.id),
+        db.prepare(`SELECT s.id, s.stream, s.counted, s.photos_public AS shown, s.verified_at AS verifiedAt FROM submissions s WHERE ${VERIFIED} AND s.station_id = ?3 ORDER BY s.stream`).bind(tally.id, contest.id, station.id),
         db.prepare(`SELECT s.id, d.changes, d.reason, d.at FROM submissions s JOIN decisions d ON d.submission_id = s.id AND d.action = 'correct' WHERE ${VERIFIED} AND s.station_id = ?3 ORDER BY d.seq`)
           .bind(tally.id, contest.id, station.id),
-        db.prepare(`SELECT s.id, p.id AS photo FROM submissions s JOIN photos p ON p.submission_id = s.id WHERE ${VERIFIED} AND s.station_id = ?3 ORDER BY p.position`).bind(tally.id, contest.id, station.id),
+        db.prepare(`SELECT s.id, p.id AS photo FROM submissions s JOIN photos p ON p.submission_id = s.id WHERE ${VERIFIED} AND s.photos_public AND s.station_id = ?3 ORDER BY p.position`).bind(tally.id, contest.id, station.id),
         db.prepare(`SELECT kind FROM submissions WHERE tally_id = ? AND station_id = ? AND (contest_id = ? OR contest_id IS NULL) AND status = 'verified' AND kind <> 'result' ORDER BY verified_at DESC, seq DESC LIMIT 1`)
           .bind(tally.id, station.id, contest.id),
         candidatesOf(c, contest),
@@ -356,6 +358,8 @@ export const publicResults = new Hono<App>()
           ...about,
           areaPath: (await areaPaths(c, tally.structureId, [areaId])).get(areaId),
           state,
+          errors: verified!.results.length > 1 && station.registeredVoters !== null && sum(verified!.results.map((form) => turnoutOf(asFigures(JSON.parse(form.counted))))) > station.registeredVoters
+            ? ["station_more_votes_than_voters"] : [],
           noForm: state === "no_form" ? (none!.results[0]?.kind ?? null) : null,
           forms: verified!.results.map((form) => {
             const figures = JSON.parse(form.counted) as FormFigures;
@@ -364,6 +368,7 @@ export const publicResults = new Hono<App>()
               errors: errorsOf(figures, station.registeredVoters),
               corrections: corrections!.results.filter((one) => one.id === form.id).map(({ changes, reason, at }) => ({ changes: JSON.parse(changes), reason, at })),
               photos: photos!.results.filter((one) => one.id === form.id).map(({ photo }) => ({ id: photo })),
+              photosWithheld: !form.shown,
               verifiedAt: form.verifiedAt,
             };
           }),
@@ -388,7 +393,7 @@ export const publicResults = new Hono<App>()
   .get("/:tallyId/photos/:photoId", async (c) => {
     const tally = await published(c);
     const photo = await c.env.DB.prepare(
-      "SELECT p.storage_key AS key FROM photos p JOIN submissions s ON s.id = p.submission_id WHERE p.id = ? AND p.tally_id = ? AND s.status = 'verified'",
+      "SELECT p.storage_key AS key FROM photos p JOIN submissions s ON s.id = p.submission_id WHERE p.id = ? AND p.tally_id = ? AND s.status = 'verified' AND s.photos_public",
     ).bind(c.req.param("photoId"), tally.id).first<{ key: string }>();
     const file = photo && (await c.env.PHOTOS.get(photo.key));
     if (!file) throw notFound();

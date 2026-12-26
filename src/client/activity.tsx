@@ -35,6 +35,7 @@ function describe({ action, detail, by, person: who }: Entry): string {
     case "assignment.remove": return `took ${plural(detail.count, "station")} away from ${who}`;
     case "submission.receive": return detail.kind === "result" ? "sent a result" : `sent a report: ${KIND_TEXT[detail.kind as keyof typeof KIND_TEXT].toLowerCase()}`;
     case "submission.decide": return DECIDED[detail.decision] ?? action;
+    case "submission.photos": return detail.shown ? "let everyone see the photos of a result" : "hid the photos of a result from the public";
     default: return action;
   }
 }
