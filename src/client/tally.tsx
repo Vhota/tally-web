@@ -1,0 +1,323 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, NavLink, useNavigate, useParams } from "react-router";
+import { api, type Area, type Contest, type Coverage, type Problem, type Role, type Station, type Tally, useData } from "./api";
+import { Contests } from "./contests";
+import { ImportStations } from "./import";
+import { Alert, Button, Confirm, CountrySelect, countryName, Dialog, Empty, Field, fieldError, Form, Loaded, number, plural, showDate, useAction } from "./ui";
+
+export function TallyPage() {
+  const { tallyId, tab } = useParams();
+  const { data, error, reload } = useData<{ tally: Tally; role: Role }>(`/tallies/${tallyId}`);
+  return (
+    <Loaded data={data} error={error}>
+      {({ tally, role }) => {
+        const leads = role === "owner" || role === "manager";
+        const base = `/tallies/${tally.id}`;
+        return (
+          <>
+            <nav className="crumbs"><Link to={`/teams/${tally.teamId}`}>Back to the team</Link></nav>
+            <div>
+              <h1>{tally.name}</h1>
+              <p className="muted">{countryName(tally.country)}, {showDate(tally.electionDate)}</p>
+            </div>
+            <nav className="tabs" aria-label="Tally">
+              {leads && <NavLink end to={base}>Setup</NavLink>}
+              <NavLink end={!leads} to={leads ? `${base}/stations` : base}>{role === "collector" ? "Your stations" : "Stations"}</NavLink>
+              <NavLink to={`${base}/contests`}>Contests</NavLink>
+              {leads && <NavLink to={`${base}/collectors`}>Collectors</NavLink>}
+              {leads && <NavLink to={`${base}/settings`}>Settings</NavLink>}
+            </nav>
+            {tab === "contests" ? <Contests tally={tally} canEdit={leads} />
+              : leads && tab === "import" ? <ImportStations tally={tally} onDone={reload} />
+              : leads && tab === "collectors" ? <Collectors tally={tally} />
+              : leads && tab === "settings" ? <TallySettings tally={tally} role={role} onSaved={reload} />
+              : leads && !tab ? <Setup tally={tally} />
+              : <Stations tally={tally} role={role} />}
+          </>
+        );
+      }}
+    </Loaded>
+  );
+}
+
+function Setup({ tally }: { tally: Tally }) {
+  const contests = useData<{ contests: Contest[] }>(`/tallies/${tally.id}/contests`);
+  const coverage = useData<{ assignments: Coverage[]; unassignedStations: number }>(`/tallies/${tally.id}/assignments`);
+  const base = `/tallies/${tally.id}`;
+  const problem = contests.error ?? coverage.error;
+  if (problem) return <Alert>{problem.message}</Alert>;
+  if (!contests.data || !coverage.data) return <p role="status">Loading…</p>;
+  const { assignments, unassignedStations } = coverage.data;
+  const races = contests.data.contests.length;
+  const steps = [
+    { to: tally.stationCount ? `${base}/stations` : `${base}/import`, title: "Add the polling stations", done: tally.stationCount > 0, note: tally.stationCount ? plural(tally.stationCount, "station") : "Upload a spreadsheet" },
+    { to: `${base}/contests`, title: "Add the contests and candidates", done: races > 0, note: races ? plural(races, "contest") : "For example, President" },
+    { to: `/teams/${tally.teamId}/people`, title: "Invite collectors", done: assignments.length > 0, note: assignments.length ? plural(assignments.length, "collector") : "Send them a link" },
+    {
+      to: `${base}/collectors`, title: "Assign the stations", done: tally.stationCount > 0 && unassignedStations === 0,
+      note: tally.stationCount === 0 ? "Add the stations first" : unassignedStations ? `${plural(unassignedStations, "station")} without a collector` : "Every station has a collector",
+    },
+  ];
+  return (
+    <ol className="steps">
+      {steps.map((step) => (
+        <li key={step.title}><Link to={step.to}>
+          <span><strong>{step.title}</strong><span className="muted block">{step.note}</span></span>
+          <span className={`tag ${step.done ? "good" : ""}`}>{step.done ? "Done" : "To do"}</span>
+        </Link></li>
+      ))}
+    </ol>
+  );
+}
+
+/** Steps down through the areas one level at a time. */
+export function AreaPicker({ tally, value, onChange }: { tally: Tally; value: Area[]; onChange: (path: Area[]) => void }) {
+  return (
+    <div className="grid">
+      {tally.levels.slice(0, -1).map((level, depth) =>
+        depth <= value.length && (
+          <AreaSelect key={`${depth}-${value[depth - 1]?.id}`} tally={tally} level={level} parent={value[depth - 1]} selected={value[depth]}
+            onSelect={(area) => onChange(area ? [...value.slice(0, depth), area] : value.slice(0, depth))} />
+        ))}
+    </div>
+  );
+}
+function AreaSelect({ tally, level, parent, selected, onSelect }: { tally: Tally; level: string; parent?: Area; selected?: Area; onSelect: (area?: Area) => void }) {
+  const { data, error } = useData<{ areas: Area[] }>(`/tallies/${tally.id}/areas${parent ? `?parentId=${parent.id}` : ""}`);
+  return (
+    <label className="field"><span>{level}</span>
+      <select value={selected?.id ?? ""} disabled={!data} onChange={(e) => onSelect(data!.areas.find((area) => area.id === Number(e.target.value)))}>
+        <option value="">{error ? "Could not load" : "All"}</option>
+        {data?.areas.map((area) => <option key={area.id} value={area.id}>{area.name} ({number(area.stationCount)})</option>)}
+      </select>
+    </label>
+  );
+}
+
+/** Pages of stations for a filter, with a way to load the next one. */
+function useStations(tally: Tally, area: Area | undefined, q: string) {
+  const [pages, setPages] = useState<{ key: string; stations: Station[]; next: number | null }>({ key: "", stations: [], next: null });
+  const query = `${area ? `areaId=${area.id}&` : ""}q=${encodeURIComponent(q)}`;
+  const first = useData<{ stations: Station[]; nextCursor: number | null }>(`/tallies/${tally.id}/stations?${query}`);
+  const action = useAction();
+  const more = pages.key === query ? pages : { key: query, stations: [], next: first.data?.nextCursor ?? null };
+  const loadMore = () => void action.run(async () => {
+    const page = await api("GET", `/tallies/${tally.id}/stations?${query}&cursor=${more.next}`);
+    setPages({ key: query, stations: [...more.stations, ...page.stations], next: page.nextCursor });
+  });
+  return { stations: first.data && [...first.data.stations, ...more.stations], error: first.error ?? action.error ?? undefined, hasMore: more.next !== null, loadMore, busy: action.busy };
+}
+
+function StationTable({ tally, stations, selected, onToggle }: { tally: Tally; stations: Station[]; selected?: Set<number>; onToggle?: (station: Station) => void }) {
+  return (
+    <div className="scroll" tabIndex={0} role="region" aria-label="Polling stations">
+      <table>
+        <thead><tr>{onToggle && <th><span className="skip">Assigned</span></th>}<th>Code</th><th>Name</th><th>{tally.levels.slice(0, -1).join(", ")}</th><th className="count">Registered voters</th></tr></thead>
+        <tbody>
+          {stations.map((station) => (
+            <tr key={station.id}>
+              {onToggle && <td><input type="checkbox" aria-label={`Assign ${station.name}`} checked={selected!.has(station.id)} onChange={() => onToggle(station)} /></td>}
+              <td>{station.code}</td><td>{station.name}</td><td>{station.areaPath.join(", ")}</td>
+              <td className="count">{station.registeredVoters === null ? "Not given" : number(station.registeredVoters)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StationFilter({ tally, path, setPath, onSearch, pickAreas }: { tally: Tally; path: Area[]; setPath: (path: Area[]) => void; onSearch: (q: string) => void; pickAreas: boolean }) {
+  const [text, setText] = useState("");
+  return (
+    <>
+      {pickAreas && <AreaPicker tally={tally} value={path} onChange={setPath} />}
+      <form className="inline" role="search" onSubmit={(e) => { e.preventDefault(); onSearch(text.trim()); }}>
+        <div className="actions">
+          <input type="search" aria-label="Search by code or name" placeholder="Search by code or name" value={text}
+            onChange={(e) => { setText(e.target.value); if (!e.target.value) onSearch(""); }} />
+          <Button type="submit">Search</Button>
+        </div>
+      </form>
+    </>
+  );
+}
+
+function Stations({ tally, role }: { tally: Tally; role: Role }) {
+  const [path, setPath] = useState<Area[]>([]);
+  const [q, setQ] = useState("");
+  const { stations, error, hasMore, loadMore, busy } = useStations(tally, path.at(-1), q);
+  const leads = role === "owner" || role === "manager";
+  if (!tally.stationCount) {
+    return role === "collector" ? <Empty title="No stations assigned to you yet"><p>They appear here as soon as a manager assigns them.</p></Empty> : (
+      <Empty title="No polling stations yet">
+        <p>{leads ? "Upload a spreadsheet with one row for each polling station." : "A manager has not added them yet."}</p>
+        {leads && <Link className="button primary" to={`/tallies/${tally.id}/import`}>Upload a spreadsheet</Link>}
+      </Empty>
+    );
+  }
+  return (
+    <>
+      <div className="title-row"><h2>{plural(tally.stationCount, "station")}</h2>
+        {leads && <span className="actions"><Link className="button" to={`/tallies/${tally.id}/import`}>Replace the list</Link>{role === "owner" && <Share tally={tally} />}</span>}</div>
+      <StationFilter tally={tally} path={path} setPath={setPath} onSearch={setQ} pickAreas={role !== "collector"} />
+      {error && <Alert>{error.message}</Alert>}
+      {stations ? stations.length ? <StationTable tally={tally} stations={stations} /> : <p>No station matches.</p> : !error && <p role="status">Loading…</p>}
+      {hasMore && <div className="actions"><Button busy={busy} onClick={loadMore}>Show more</Button></div>}
+    </>
+  );
+}
+
+function Share({ tally }: { tally: Tally }) {
+  const [open, setOpen] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [name, setName] = useState(`${countryName(tally.country)} polling stations`);
+  const [source, setSource] = useState("");
+  const [sourceDate, setDate] = useState("");
+  const action = useAction();
+  return (
+    <>
+      <Button onClick={() => { setShared(false); setOpen(true); }}>Share the list</Button>
+      {open && (
+        <Dialog title={shared ? "The list is shared" : "Share this station list"} onClose={() => setOpen(false)}>
+          {shared ? (
+            <><p>Other teams can now start from a copy when they create a tally for {countryName(tally.country)}.</p><Button onClick={() => setOpen(false)}>Done</Button></>
+          ) : (
+            <Form action={action} fields={["name", "source", "sourceDate"]} onSubmit={async () => { await api("POST", `/tallies/${tally.id}/template`, { name, source, sourceDate }); setShared(true); }}>
+              <p>Everyone who uses this site will be able to copy the areas and stations, and will see your <strong>team's name</strong> as the author. Contests, people and assignments are not shared.</p>
+              <Field label="Name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} error={fieldError(action, "name")} />
+              <Field label="Where the list came from" placeholder="Electoral commission website" value={source} maxLength={300} onChange={(e) => setSource(e.target.value)} error={fieldError(action, "source")} />
+              <Field label="Date of the list" type="date" value={sourceDate} onChange={(e) => setDate(e.target.value)} error={fieldError(action, "sourceDate")} />
+              <div className="actions"><Button kind="primary" type="submit" busy={action.busy}>Share</Button><Button onClick={() => setOpen(false)}>Cancel</Button></div>
+            </Form>
+          )}
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function Collectors({ tally }: { tally: Tally }) {
+  const { data, error, reload } = useData<{ assignments: Coverage[]; unassignedStations: number }>(`/tallies/${tally.id}/assignments`);
+  const [person, setPerson] = useState<Coverage>();
+  if (!tally.stationCount) {
+    return <Empty title="Add the polling stations first"><p>Then you can assign them to collectors.</p><Link className="button primary" to={`/tallies/${tally.id}/import`}>Upload a spreadsheet</Link></Empty>;
+  }
+  if (person) return <Assign key={person.userId} tally={tally} person={person} onBack={() => { setPerson(undefined); reload(); }} />;
+  return (
+    <Loaded data={data} error={error}>
+      {({ assignments, unassignedStations }) => assignments.length === 0 ? (
+        <Empty title="No collectors yet"><p>Invite people as collectors, then assign stations to them.</p><Link className="button primary" to={`/teams/${tally.teamId}/people`}>Invite people</Link></Empty>
+      ) : (
+        <>
+          <Alert tone={unassignedStations ? "note" : "good"}>{unassignedStations ? `${plural(unassignedStations, "station")} without a collector.` : "Every station has a collector."}</Alert>
+          <ul className="list rows">
+            {assignments.map((row) => (
+              <li key={row.userId}><span><strong>{row.displayName}</strong><span className="muted block">{plural(row.stationCount, "station")}</span></span>
+                <Button aria-label={`Assign stations to ${row.displayName}`} onClick={() => setPerson(row)}>Assign stations</Button></li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Loaded>
+  );
+}
+
+function Assign({ tally, person, onBack }: { tally: Tally; person: Coverage; onBack: () => void }) {
+  const base = `/tallies/${tally.id}/assignments`;
+  const [selected, setSelected] = useState<Set<number>>();
+  const [loadError, setLoadError] = useState<Problem>();
+  /** Ticks not saved yet. They show at once and are sent together, so quick ticking loses none. */
+  const [ticks, setTicks] = useState(new Map<number, boolean>());
+  const waiting = useRef(ticks);
+  const load = useCallback(() => api("GET", `${base}/${person.userId}`).then((d) => setSelected(new Set(d.stationIds)), setLoadError), [base, person.userId]);
+  useEffect(() => void load(), [load]);
+  const [path, setPath] = useState<Area[]>([]);
+  const [q, setQ] = useState("");
+  const [clearing, setClearing] = useState(false);
+  const { stations, error, hasMore, loadMore, busy } = useStations(tally, path.at(-1), q);
+  const action = useAction();
+  const clear = useAction();
+  const area = path.at(-1);
+  const send = (kind: "" | "/remove", choice: object) => api("POST", `${base}${kind}`, { userId: person.userId, ...choice });
+  const change = (kind: "" | "/remove", choice: object) => void action.run(async () => {
+    await send(kind, choice);
+    await load();
+  });
+  const saveTicks = () => void action.run(async () => {
+    try {
+      while (waiting.current.size) {
+        const batch = waiting.current;
+        const chosen = (on: boolean) => [...batch].filter(([, wanted]) => wanted === on).map(([id]) => id);
+        if (chosen(true).length) await send("", { stationIds: chosen(true) });
+        if (chosen(false).length) await send("/remove", { stationIds: chosen(false) });
+        setSelected((before) => new Set([...before!, ...chosen(true)].filter((id) => batch.get(id) !== false)));
+        // Keep only what was ticked again while this was being sent.
+        waiting.current = new Map([...waiting.current].filter(([id, on]) => batch.get(id) !== on));
+        setTicks(waiting.current);
+      }
+    } catch (failed) {
+      waiting.current = new Map();
+      setTicks(waiting.current);
+      await load();
+      throw failed;
+    }
+  });
+  const toggle = (station: Station) => {
+    waiting.current = new Map(waiting.current).set(station.id, !shown.has(station.id));
+    setTicks(waiting.current);
+    saveTicks();
+  };
+  const shown = new Set([...(selected ?? []), ...ticks.keys()].filter((id) => ticks.get(id) ?? true));
+  const problem = action.error ?? loadError ?? error;
+  return (
+    <>
+      <nav className="crumbs"><Button kind="quiet" onClick={onBack}>Back to collectors</Button></nav>
+      <div className="title-row"><h2>{person.displayName}: {plural(shown.size, "station")}</h2>{shown.size > 0 && <Button onClick={() => { clear.clear(); setClearing(true); }}>Clear all</Button>}</div>
+      <StationFilter tally={tally} path={path} setPath={setPath} onSearch={setQ} pickAreas />
+      {area && <div className="actions">
+        <Button kind="primary" busy={action.busy} onClick={() => change("", { areaId: area.id })}>Assign all of {area.name} ({number(area.stationCount)})</Button>
+        <Button busy={action.busy} onClick={() => change("/remove", { areaId: area.id })}>Unassign all of {area.name}</Button>
+      </div>}
+      {problem && <Alert>{problem.message}</Alert>}
+      {stations && selected ? (stations.length ? <StationTable tally={tally} stations={stations} selected={shown} onToggle={toggle} /> : <p>No station matches.</p>) : !problem && <p role="status">Loading…</p>}
+      {hasMore && <div className="actions"><Button busy={busy} onClick={loadMore}>Show more</Button></div>}
+      {clearing && (
+        <Confirm title={`Clear all stations for ${person.displayName}?`} action={clear} label="Clear all" onClose={() => setClearing(false)}
+          onConfirm={async () => { await api("POST", `${base}/remove`, { userId: person.userId, all: true }); await load(); setClearing(false); }}>
+          <p>They stay in the team and can be assigned stations again.</p>
+        </Confirm>
+      )}
+    </>
+  );
+}
+
+function TallySettings({ tally, role, onSaved }: { tally: Tally; role: Role; onSaved: () => void }) {
+  const navigate = useNavigate();
+  const [name, setName] = useState(tally.name);
+  const [country, setCountry] = useState(tally.country);
+  const [electionDate, setDate] = useState(tally.electionDate);
+  const [saved, setSaved] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const save = useAction();
+  const remove = useAction();
+  return (
+    <>
+      <section className="card">
+        {saved && <Alert tone="good">Saved.</Alert>}
+        <Form action={save} fields={["name", "electionDate"]} onSubmit={async () => { setSaved(false); await api("PATCH", `/tallies/${tally.id}`, { name, country, electionDate }); setSaved(true); onSaved(); }}>
+          <Field label="Name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} error={fieldError(save, "name")} />
+          <CountrySelect value={country} onChange={setCountry} />
+          <Field label="Election day" type="date" value={electionDate} onChange={(e) => setDate(e.target.value)} error={fieldError(save, "electionDate")} />
+          <Button kind="primary" type="submit" busy={save.busy}>Save</Button>
+        </Form>
+      </section>
+      {role === "owner" && <section className="card"><h2>Delete this tally</h2><p>This removes its stations, contests and assignments for everyone.</p><Button onClick={() => { remove.clear(); setDeleting(true); }}>Delete tally</Button></section>}
+      {deleting && (
+        <Confirm title={`Delete ${tally.name}?`} action={remove} label="Delete tally" onClose={() => setDeleting(false)} onConfirm={async () => { await api("DELETE", `/tallies/${tally.id}`); navigate(`/teams/${tally.teamId}`); }}>
+          <p>This cannot be undone. {plural(tally.stationCount, "station")} will be deleted. Lists you have shared with other teams stay available.</p>
+        </Confirm>
+      )}
+    </>
+  );
+}

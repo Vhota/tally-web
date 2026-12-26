@@ -1,0 +1,2 @@
+# Copy to .dev.vars for local work. In production: npx cf workers secrets update
+APP_SECRET=replace-with-at-least-32-random-characters

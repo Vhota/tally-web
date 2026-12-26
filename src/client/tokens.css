@@ -1,0 +1,53 @@
+@font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(./fonts/inter-latin-ext-400-normal.woff2) format('woff2');unicode-range:U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF}
+@font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(./fonts/inter-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:Inter;font-weight:600;font-display:swap;src:url(./fonts/inter-latin-ext-600-normal.woff2) format('woff2');unicode-range:U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF}
+@font-face{font-family:Inter;font-weight:600;font-display:swap;src:url(./fonts/inter-latin-600-normal.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+:root,[data-theme="light"]{
+  --orange:#FF8300;
+  --on-orange:#1F1F1F;
+  --ink:#1F1F1F;
+  --surface:#FAF8F8;
+  --card:#FFFFFF;
+  --text:#1F1F1F;
+  --text-muted:#5E5959;
+  --accent-text:#A34F00;
+  --tint:#FFEDD6;
+  --line:#D9D3D3;
+  --control-border:#857E7E;
+  --checked:#0B6E4F;
+  --checked-bg:#E3F1EC;
+  --disputed:#B3261E;
+  --disputed-bg:#FBE9E7;
+  --waiting-bg:#EFEBEB;
+}
+[data-theme="dark"]{
+  --orange:#FF8300;
+  --on-orange:#1F1F1F;
+  --ink:#1F1F1F;
+  --surface:#1F1F1F;
+  --card:#2B2B2B;
+  --text:#FFFFFF;
+  --text-muted:#C2BCBC;
+  --accent-text:#FF8300;
+  --tint:#4A2C0A;
+  --line:#454141;
+  --control-border:#8C8585;
+  --checked:#5FD0A5;
+  --checked-bg:#17382D;
+  --disputed:#FF9A90;
+  --disputed-bg:#46201D;
+  --waiting-bg:#3A3636;
+}
+:root{
+  --font-sans:Inter,Arial,sans-serif;
+  --space-1:4px;
+  --space-2:8px;
+  --space-3:12px;
+  --space-4:16px;
+  --space-6:24px;
+  --space-8:32px;
+  --space-12:48px;
+  --radius-sm:8px;
+  --radius-md:10px;
+  --radius-pill:999px;
+}
