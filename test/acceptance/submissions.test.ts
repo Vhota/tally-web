@@ -227,7 +227,7 @@ describe("what a result must hold", () => {
       ["no stream", { stream: null }],
     ];
     const kinds: [string, object][] = ["results", "", null, 1, undefined].map((kind) => [`kind ${kind}`, { kind }]);
-    await refuses([...form, ...kinds, ["station as text", { stationId: String(station.N1) }]], good);
+    await refuses([...form, ...kinds, ["station as a number", { stationCode: station.N1 }]], good);
     await refuses(form, () => report(shared, "N1", "no_form", { stream: 91 }));
     // N3 was imported without a number of streams, which means one.
     fails(await submit(shared, crew.collector, report(shared, "N3", "no_form", { stream: 2 })), 400, "invalid");
@@ -331,7 +331,7 @@ it("only for stations assigned to the caller, and a refused result can be sent o
   const id = newId();
   const content = result(tally, "S2", [await upload(tally, collector)]);
   fails(await submit(tally, collector, content, id), 403, "forbidden");
-  refused(await submit(tally, collector, { ...report(tally, "N1", "not_opened"), stationId: 999_999 }), [400, 403]);
+  refused(await submit(tally, collector, { ...report(tally, "N1", "not_opened"), stationCode: "NOWHERE" }), [403]);
   expect(await count(tally)).toBe(0);
   await assign(manager, tally.id, collector.id, [tally.station.S2!]);
   ok(await submit(tally, collector, content, id), 201);

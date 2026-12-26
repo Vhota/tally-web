@@ -48,7 +48,26 @@ export class Problem extends Error {
   }
 }
 
+/** Answers that came from the phone's storage instead of the server, so they may be out of date. */
+const saved = new WeakSet<object>();
+export const isSaved = (data: object) => saved.has(data);
+
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  const fresh = ask<T>(method, path, body);
+  fresh.catch(() => {}); // It is handled below, but may fail before that.
+  const kept = method === "GET" && isForCollecting(path) ? await store.get("pages", path).catch(() => undefined) : undefined;
+  if (!kept) return fresh;
+  saved.add(kept);
+  // A weak signal can take a long time to fail, so after a moment the saved page is shown.
+  const slow = new Promise<T>((resolve) => setTimeout(resolve, 3000, kept));
+  return Promise.race([fresh, slow]).catch((error) => {
+    if (error instanceof Problem && error.code === "offline") return kept;
+    throw error;
+  });
+}
+
+/** Asks the server, and never answers from the phone's storage. */
+export async function ask<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const isFile = body instanceof Uint8Array;
   let response: Response;
   let result: any;
@@ -58,7 +77,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
       headers: { "X-Vhota": "1", ...(body !== undefined && { "Content-Type": isFile ? "application/octet-stream" : "application/json" }) },
       body: body === undefined ? undefined : isFile ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body),
       // A weak signal can leave a request hanging. A large photo needs longer.
-      signal: AbortSignal.timeout(isFile || method !== "GET" ? 120_000 : 15_000),
+      signal: AbortSignal.timeout(isFile ? 900_000 : method === "GET" ? 20_000 : 60_000),
     });
     if (response.status === 204) return undefined as T;
     const text = await response.text();
@@ -68,31 +87,31 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
       // Not from our server, for example the sign-in page of a public network.
     }
   } catch {
-    const saved = method === "GET" && (await recall(path));
-    if (saved) return saved as T;
     throw new Problem("offline", "No connection. Check your network and try again.");
   }
-  if (response.ok && result) {
+  const error = result?.error;
+  if (response.ok && result && !error) {
     if (method === "GET") await remember(path, result);
     return result;
   }
-  const error = result?.error;
-  if (error?.code === "unauthenticated") window.dispatchEvent(new Event("vhota:signed-out"));
+  // Public networks and proxies answer with pages of their own. Those say nothing about this request.
+  if (!error?.code || typeof error.message !== "string") {
+    throw new Problem("offline", "The network did not let this through. Check your connection and try again.");
+  }
+  if (error.code === "unauthenticated") window.dispatchEvent(new Event("vhota:signed-out"));
   if (method === "GET" && (response.status === 403 || response.status === 404)) await store.delete("pages", path).catch(() => {});
-  throw new Problem(error?.code ?? "internal", error?.message ?? "Something went wrong. Try again.", error?.field, result);
+  throw new Problem(error.code, error.message, error.field, result);
 }
 
 /** Only a collector's own pages stay on the phone. Nobody else needs to work without a connection. */
-const isForCollecting = (path: string, result: any) =>
-  path.endsWith("/collect") ||
-  (path === "/me" && result.teams.some((team: Team) => team.role === "collector")) ||
-  (/^\/teams\/[^/]+$/.test(path) && result.team.role === "collector") ||
-  (/^\/tallies\/[^/]+$/.test(path) && result.role === "collector");
+const isForCollecting = (path: string) => /^\/(me|teams\/[^/]+|tallies\/[^/]+(\/collect)?)$/.test(path);
+const isCollector = (result: any) =>
+  result.publicKey !== undefined || (result.role ?? result.team?.role) === "collector" || result.teams?.some((team: Team) => team.role === "collector");
 async function remember(path: string, result: unknown) {
   // Without storage, for example in a private window, the app still works while there is a connection.
-  if (isForCollecting(path, result)) await store.put("pages", result, path).catch(() => {});
+  if (!isForCollecting(path)) return;
+  await (isCollector(result) ? store.put("pages", result, path) : store.delete("pages", path)).catch(() => {});
 }
-const recall = (path: string) => store.get("pages", path).catch(() => undefined);
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Try again.");
 
@@ -114,6 +133,16 @@ export function useData<T>(path: string | null) {
   const reload = useCallback(() => setTurn((n) => n + 1), []);
   return state.path === path ? { data: state.data, error: state.error, reload } : { data: undefined, error: undefined, reload };
 }
+
+/**
+ * Set while a form holds something that is not saved. Being signed out then waits, so that the person can
+ * still save: that needs no connection and no session.
+ */
+export const unsavedWork = { now: false };
+export const workIsDone = () => {
+  unsavedWork.now = false;
+  window.dispatchEvent(new Event("vhota:work-done"));
+};
 
 export interface Session { user: User; teams: Team[] }
 export const SessionContext = createContext<{ session: Session; refresh: () => Promise<void> }>(null!);

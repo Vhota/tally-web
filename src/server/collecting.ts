@@ -1,6 +1,7 @@
 import { createECDH, createHash, hkdfSync } from "node:crypto";
 import { Hono } from "hono";
 import { checkFigures, MAX_VOTES } from "../shared/checks";
+import { foldCase } from "../shared/text";
 import { fromBase64Url, SEAL_BYTES, toBase64Url, unseal } from "../shared/seal";
 import { commit, showTally, type Status, tallyFor } from "./access";
 import { signedIn } from "./auth";
@@ -60,7 +61,7 @@ const notNow = (status: Status) =>
 
 interface Report {
   round: "practice" | "open";
-  stationId: number;
+  stationCode: string;
   contestId: string | null;
   stream: number | null;
   kind: "result" | "no_form" | "access_refused" | "not_opened";
@@ -114,7 +115,7 @@ function readReport(bytes: Uint8Array): Report {
   return {
     kind,
     round: oneOf(body.round, "round", ["practice", "open"] as const),
-    stationId: wholeNumber(body.stationId, "stationId", 0, Number.MAX_SAFE_INTEGER),
+    stationCode: text(body.stationCode, "stationCode", 1, 60),
     contestId: wholeStation ? null : (contestId as string),
     stream: wholeStation ? null : wholeNumber(stream, "stream", 1, Number.MAX_SAFE_INTEGER),
     votes: kind === "result" ? Object.fromEntries(Object.entries(votes as object).map(([id, value]) => [id, count(value)])) : null,
@@ -150,7 +151,7 @@ const TRUSTED_ACCURACY = 5000;
 /** The contests held at a station: those for everywhere, and those for an area that contains it. */
 const HELD_AT = `FROM contests k LEFT JOIN areas a ON a.structure_id = s.structure_id AND a.id = k.area_id
   WHERE k.tally_id = ? AND (k.area_id IS NULL OR s.area_id BETWEEN a.id AND a.last_id)`;
-const IS_ASSIGNED = "SELECT 1 FROM assignments WHERE tally_id = ? AND user_id = ? AND station_id = ?";
+const IS_ASSIGNED = "SELECT 1 FROM assignments WHERE tally_id = ? AND user_id = ? AND station_id";
 
 export const collecting = new Hono<App>()
   .get("/collect", signedIn, async (c) => {
@@ -260,7 +261,7 @@ export const collecting = new Hono<App>()
     const report = readReport(await open(c, tally.id, id, fromBase64Url(body.sealed), "sealed"));
     const over =
       report.round === "practice"
-        ? "The practice round is over, so this practice result was not counted. You can delete it."
+        ? "This was saved as a practice result, and the practice round is over, so it was not counted. If it was a real result, add it again from the form."
         : "This tally is not open, so the result was not accepted. Keep it until the owner opens the tally.";
     if (!collectingNow(tally.status)) throw report.round === "practice" ? conflict(over) : notNow(tally.status);
     if (report.round !== tally.status) throw conflict(over);
@@ -271,11 +272,11 @@ export const collecting = new Hono<App>()
     };
     const station = await db
       .prepare(
-        `SELECT s.registered_voters AS registeredVoters, s.latitude, s.longitude, s.streams, (SELECT json_group_array(k.id) ${HELD_AT}) AS contestIds
-         FROM stations s WHERE s.structure_id = ? AND s.id = ? AND EXISTS (${IS_ASSIGNED})`,
+        `SELECT s.id, s.registered_voters AS registeredVoters, s.latitude, s.longitude, s.streams, (SELECT json_group_array(k.id) ${HELD_AT}) AS contestIds
+         FROM stations s WHERE s.structure_id = ? AND s.code_key = ? AND EXISTS (${IS_ASSIGNED} = s.id)`,
       )
-      .bind(tally.id, tally.structureId, report.stationId, tally.id, userId, report.stationId)
-      .first<{ registeredVoters: number | null; latitude: number | null; longitude: number | null; streams: number; contestIds: string }>();
+      .bind(tally.id, tally.structureId, foldCase(report.stationCode), tally.id, userId)
+      .first<{ id: number; registeredVoters: number | null; latitude: number | null; longitude: number | null; streams: number; contestIds: string }>();
     if (!station) throw await notYours();
     if (report.contestId !== null && !(JSON.parse(station.contestIds) as string[]).includes(report.contestId)) {
       throw invalid("contestId", "This contest is not held at this station.");
@@ -307,22 +308,23 @@ export const collecting = new Hono<App>()
         db
           .prepare(
             `INSERT INTO submissions (id, tally_id, user_id, station_id, contest_id, stream, kind, votes, valid, rejected, cast_votes, note, distance, flags, captured_at, received_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (${IS_ASSIGNED}) AND ${free} = ?
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (${IS_ASSIGNED} = ?) AND ${free} = ?
              AND (SELECT count(*) FROM submissions WHERE tally_id = ? AND user_id = ? AND station_id = ? AND contest_id IS ? AND stream IS ?) < ${REPEATS}`,
           )
           .bind(
-            id, tally.id, userId, report.stationId, report.contestId, report.stream, report.kind, report.votes && JSON.stringify(report.votes),
+            id, tally.id, userId, station.id, report.contestId, report.stream, report.kind, report.votes && JSON.stringify(report.votes),
             report.valid, report.rejected, report.cast, report.note, distance, JSON.stringify(flags), report.capturedAt, receivedAt,
-            tally.id, userId, report.stationId,
+            tally.id, userId, station.id,
             pictures, tally.id, userId, report.photos.length,
-            tally.id, userId, report.stationId, report.contestId, report.stream,
+            tally.id, userId, station.id, report.contestId, report.stream,
           ),
         db
           .prepare(
             `UPDATE photos SET submission_id = ?1, position = j.key, source = j.value ->> 'source' FROM json_each(?2) j
-             WHERE photos.id = j.value ->> 'id' AND EXISTS (SELECT 1 FROM submissions WHERE id = ?1)`,
+             WHERE photos.id = j.value ->> 'id' AND photos.tally_id = ?3 AND photos.user_id = ?4 AND photos.submission_id IS NULL
+             AND changes() = 1`, // Only when the statement before this one saved the result.
           )
-          .bind(id, pictures),
+          .bind(id, pictures, tally.id, userId),
       ], { tallyId: tally.id, status: report.round, message: over });
     } catch (error) {
       const twin = isUniqueViolation(error) && (await arrived()); // The same result was being sent twice at once.
@@ -332,7 +334,7 @@ export const collecting = new Hono<App>()
     if (!results[0]!.meta.changes) {
       const twin = await arrived();
       if (twin) return c.json(twin);
-      if (!(await db.prepare(IS_ASSIGNED).bind(tally.id, userId, report.stationId).first())) throw await notYours();
+      if (!(await db.prepare(`${IS_ASSIGNED} = ?`).bind(tally.id, userId, station.id).first())) throw await notYours();
       const known = await db
         .prepare("SELECT count(*) AS n FROM json_each(?) j JOIN photos p ON p.id = j.value ->> 'id' AND p.tally_id = ? AND p.user_id = ?")
         .bind(pictures, tally.id, userId)

@@ -21,6 +21,7 @@ CREATE TABLE submissions (
   captured_at TEXT,
   received_at TEXT NOT NULL
 );
+CREATE INDEX submissions_newest ON submissions(tally_id, seq);
 CREATE INDEX submissions_station ON submissions(tally_id, station_id);
 CREATE INDEX submissions_contest ON submissions(contest_id);
 CREATE INDEX submissions_user ON submissions(user_id, tally_id);

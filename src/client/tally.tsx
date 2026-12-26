@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
 import { api, type Area, type Contest, type Coverage, type Problem, type Role, type Station, type Status, type Tally, useData } from "./api";
-import { MyStations, OutboxNote } from "./collect";
+import { MyStations } from "./collect";
 import { Contests } from "./contests";
 import { ImportStations } from "./import";
 import { Results } from "./results";
@@ -30,7 +30,6 @@ export function TallyPage() {
               {role !== "collector" && tally.status !== "setup" && <NavLink to={`${base}/results`}>Results</NavLink>}
               {leads && <NavLink to={`${base}/settings`}>Settings</NavLink>}
             </nav>
-            {role === "collector" && <OutboxNote />}
             {tab === "contests" ? <Contests tally={tally} canEdit={leads && tally.status === "setup"} />
               : role === "collector" ? <MyStations tallyId={tally.id} />
               : tab === "results" ? <Results tally={tally} />

@@ -3,9 +3,10 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { assignments } from "./assignments";
 import { auth, signedIn } from "./auth";
 import { contests } from "./contests";
-import { ApiError, type App, notFound } from "./http";
+import { ApiError, type App, type Env, notFound } from "./http";
 import { collecting } from "./collecting";
 import { results } from "./results";
+import { cleanUp } from "./photos";
 import { createTally, tallies } from "./tallies";
 import { invitations, teams } from "./teams";
 import { publishTemplate, templates } from "./templates";
@@ -59,4 +60,7 @@ app.onError((error, c) => {
   return c.json({ error: { code: "internal", message: "Something went wrong on our side. Try again." } }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled: (_controller, env, context) => context.waitUntil(cleanUp(env)),
+} satisfies ExportedHandler<Env>;

@@ -138,6 +138,24 @@ try {
   assert.ok(await owner.getByAltText(/Photo 1 of the form/).evaluate((image) => image.decode().then(() => image.naturalWidth > 1000)));
   await shot(owner, "26-result");
 
+  // Without a connection the phone cannot know whether practice is over, so the collector has to say.
+  await phone.context.setOffline(true);
+  await page.getByRole("link", { name: "Your stations" }).click();
+  await page.getByRole("link", { name: /River Hall/ }).click();
+  await page.getByRole("link", { name: "Add the result: President, stream 1" }).click();
+  await page.getByLabel("Take a photo").setInputFiles(photo(await drawForm(page, { title: "PRACTICE" })));
+  await page.getByAltText("Photo 1 of the form").waitFor();
+  await enter(page, RIGHT);
+  await button(page, "Save and send").click();
+  await page.getByText("Say whether this is a real result or practice").waitFor();
+  // The phone's Back button asks before it throws the result away.
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.goBack();
+  assert.equal(await page.getByLabel("Ama Mensah", { exact: true }).inputValue(), "120");
+  await page.getByLabel("No, it is practice").check();
+  await button(page, "Save and send").click();
+  await page.getByRole("heading", { name: "1 result not sent yet" }).waitFor();
+
   await owner.goto(`${base}${tally}`);
   await button(owner, "Open for real results").click();
   await shot(owner, "27-open");
@@ -145,6 +163,15 @@ try {
   await owner.getByRole("heading", { name: "Open for results" }).waitFor();
   await owner.getByRole("link", { name: "Results" }).click();
   await owner.getByText("No results yet").waitFor();
+
+  // The late practice result is refused, and practice results no longer count as sent, without a reload.
+  await phone.context.setOffline(false);
+  await page.getByText("the practice round is over, so it was not counted").waitFor();
+  await button(page, "Delete").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  await page.getByRole("link", { name: "Your stations" }).click();
+  await page.getByRole("link", { name: /Hill School.*To do/ }).waitFor();
 
   // Election night: the phone has no connection, and is switched off and on before it gets one.
   await page.goto(`${base}${tally}`);
@@ -174,7 +201,7 @@ try {
   });
   for (const item of kept) {
     assert.ok(!/votes|cast|note/.test(item.text));
-    assert.deepEqual(item.keys, ["contestId", "contestName", "id", "kind", "photos", "savedAt", "sealed", "stationId", "stationName", "stream", "tallyId", "userId"]);
+    assert.deepEqual(item.keys, ["contestId", "contestName", "id", "kind", "photos", "round", "savedAt", "sealed", "stationId", "stationName", "stream", "tallyId", "userId"]);
     assert.notDeepEqual(item.photo, [0xff, 0xd8]);
   }
 
@@ -190,6 +217,37 @@ try {
   await owner.getByRole("heading", { name: "1 of 2 stations reported" }).waitFor();
   assert.equal(await owner.locator(".list > li").count(), 2);
   await shot(owner, "29-results");
+
+  // A public network that answers with its own page must not stop the app, or replace what is saved.
+  const portal = (route) => route.fulfill({ status: 502, contentType: "text/html", body: "<h1>Sign in to the Wi-Fi</h1>" });
+  await page.route("**/api/**", portal);
+  await page.reload();
+  await page.getByRole("link", { name: /Hill School/ }).click();
+  await button(page, "Access was refused").click();
+  await button(page, "Send the report").click();
+  await page.getByRole("heading", { name: "1 result not sent yet" }).waitFor();
+  await page.unroute("**/api/**", portal);
+
+  // The session ends while the collector is typing. They can still save, and are asked to sign in afterwards.
+  await page.getByRole("link", { name: "Add the result: President" }).or(page.getByRole("link", { name: "Send again: President" })).click();
+  await page.getByLabel("Take a photo").setInputFiles(photo(await drawForm(page, { title: "HILL SCHOOL" })));
+  await page.getByAltText("Photo 1 of the form").waitFor();
+  await enter(page, RIGHT);
+  const ended = (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "unauthenticated", message: "Sign in to continue." } }) });
+  await page.route("**/api/**", ended);
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await page.waitForTimeout(500);
+  assert.equal(await page.getByLabel("Ama Mensah", { exact: true }).inputValue(), "120");
+  await button(page, "Save and send").click();
+  await page.getByRole("heading", { name: "Sign in" }).waitFor();
+  await page.getByText("2 results are waiting on this phone").waitFor();
+  await page.unroute("**/api/**", ended);
+  await page.reload();
+  await page.getByText("Sent", { exact: true }).waitFor();
+  await page.getByText("not sent yet").first().waitFor({ state: "detached" });
+  await owner.getByRole("button", { name: "Refresh" }).click();
+  await owner.getByRole("heading", { name: "2 of 2 stations reported" }).waitFor();
+  assert.equal(await owner.locator(".list > li").count(), 4);
 
   // The owner cuts off a lost phone.
   await owner.goto(`${base}${team}/people`);

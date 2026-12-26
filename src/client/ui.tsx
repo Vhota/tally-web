@@ -69,13 +69,14 @@ export function Form({ action, onSubmit, fields = [], children }: { action: Acti
     event.preventDefault();
     void action.run(onSubmit);
   };
-  // Takes people who cannot see the page to the field that needs fixing, where its error is read out.
+  const alert = useRef<HTMLDivElement>(null);
+  // Takes people to what needs fixing. In a long form it may be far off the screen.
   useEffect(() => {
-    if (action.error) ref.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+    if (action.error) (ref.current?.querySelector<HTMLElement>("[aria-invalid=true]") ?? alert.current)?.focus();
   }, [action.error]);
   return (
     <form ref={ref} onSubmit={submit} noValidate>
-      {action.error && !fields.includes(action.error.field ?? "") && <Alert>{action.error.message}</Alert>}
+      {action.error && !fields.includes(action.error.field ?? "") && <div ref={alert} tabIndex={-1}><Alert>{action.error.message}</Alert></div>}
       {children}
     </form>
   );

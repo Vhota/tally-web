@@ -12,6 +12,8 @@ async function keepApp() {
   const page = await fetch("/", { cache: "no-cache" });
   if (!page.ok) throw new Error("The app could not be fetched");
   const html = await page.clone().text();
+  // A public network or a proxy can answer with a page of its own, which must not replace the app.
+  if (page.redirected || !html.includes('<div id="root">') || !/src="\/assets\/[^"]+\.js"/.test(html)) throw new Error("This is not the app");
   const files = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((match) => match[1]);
   const keep = async (path) => {
     const saved = await cache.match(path);
@@ -43,12 +45,10 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  // The saved version opens first, as a whole and at once, however bad the signal is. The page then asks for a
+  // refresh, so a new version is there the next time.
   if (request.mode === "navigate") {
-    const online = fetch(request);
-    // A weak signal can hang for a minute, so the saved page takes over after a few seconds.
-    const saved = () => caches.match("/", FROM_CACHE);
-    const slow = new Promise((resolve) => setTimeout(resolve, 4000)).then(saved).then((page) => page ?? online);
-    event.respondWith(Promise.race([online, slow]).catch(async () => (await saved()) ?? Response.error()));
+    event.respondWith(caches.match("/", FROM_CACHE).then((saved) => saved ?? fetch(request)));
     return;
   }
   event.respondWith(caches.match(request, FROM_CACHE).then((saved) => saved ?? fetch(request)));

@@ -1,10 +1,10 @@
 # Vhota tally
 
-Vhota is free and open-source parallel vote tabulation software. Vhota is free and open-source parallel vote tabulation software. Use Vhota to independently collect, validate, tally, and distribute election results
+Vhota is free and open-source parallel vote tabulation software. Use Vhota to independently collect, validate, tally, and distribute election results
 
 Anyone can create a team, set up a country's polling stations and assign people to collect results from each station on their phones.
 
-**Status: early development. Do not use it for a real election yet.** Teams, roles, invitations, polling stations, contests and assignments work. Collecting results, comparing them with a photo of the results form, the second check and the live results feed come next.
+**Status: early development. Do not use it for a real election yet.** Setting up a team and its polling stations works, and so does collecting results on a phone, with or without a connection. Reading the photo and comparing it with the typed figures, the second check and the live results feed come next.
 
 ## Run it on your computer
 
@@ -31,7 +31,7 @@ Set `CHROME` to the path of Chrome for the last one, and `SHOTS` to a folder if 
 
 ## How it is built
 
-A web app and its server run as one [Cloudflare Worker](https://developers.cloudflare.com/workers/) with a D1 database. `src/server` is the server, `src/client` the screens and `src/shared` the rules both use. [docs/API.md](docs/API.md) describes how they talk to each other.
+A web app and its server run as one [Cloudflare Worker](https://developers.cloudflare.com/workers/) with a D1 database. `src/server` is the server, `src/client` the screens and `src/shared` the rules both use. [docs/API.md](docs/API.md) and [docs/RESULTS.md](docs/RESULTS.md) describe how they talk to each other. Photos are kept in R2.
 
 ## Limits
 

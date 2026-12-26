@@ -20,7 +20,7 @@ main>*,.narrow>*,form>*{min-width:0}
 .card,.empty{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-md);padding:var(--space-6) var(--space-4);display:grid;gap:var(--space-4);justify-items:start}
 .card>*{max-width:100%}.card>form{width:100%}
 form,.prose{display:grid;gap:var(--space-4);justify-items:start}
-form>.field,form>fieldset,form>.alert{width:100%}
+form>.field,form>fieldset,form>div:has(>.alert),form>.alert{width:100%}
 .field{display:grid;gap:var(--space-1);width:100%;align-content:start}
 input[type=file]{padding:10px var(--space-3)!important}
 .inline{width:100%}.inline .actions{flex-wrap:nowrap;width:100%}

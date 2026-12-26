@@ -1,8 +1,8 @@
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, Outlet, Route, Routes, useLocation } from "react-router";
+import { createBrowserRouter, Link, Outlet, Route, RouterProvider, Routes, useLocation } from "react-router";
 import { Account, Join, SignIn } from "./account";
-import { api, messageOf, Problem, type Session, SessionContext } from "./api";
+import { api, messageOf, Problem, type Session, SessionContext, unsavedWork } from "./api";
 import { CapturePage, OutboxNote, StationPage } from "./collect";
 import { NewTally } from "./new-tally";
 import { startOutbox } from "./outbox";
@@ -20,6 +20,7 @@ applyTheme();
 dark.addEventListener("change", applyTheme);
 
 function Shell({ session, error, retry }: { session: Session | null; error: string; retry: () => void }) {
+  const { pathname } = useLocation();
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
@@ -29,6 +30,7 @@ function Shell({ session, error, retry }: { session: Session | null; error: stri
       </header>
       <main id="main">
         {error && <><Alert>{error}</Alert><div><Button onClick={retry}>Try again</Button></div></>}
+        {session && !/\/collect\/[^/]+\/./.test(pathname) && <OutboxNote />}
         <Outlet />
       </main>
     </>
@@ -56,12 +58,26 @@ function App() {
   }, []);
   useEffect(() => {
     void refresh();
-    const signedOut = () => {
-      setSession(null);
-      void store.clear("pages").catch(() => {});
+    let late: (() => void) | undefined;
+    const afterWork = (then: () => void) => () => {
+      if (unsavedWork.now) late = then;
+      else then();
     };
-    addEventListener("vhota:signed-out", signedOut);
-    return () => removeEventListener("vhota:signed-out", signedOut);
+    const listeners = {
+      "vhota:signed-out": afterWork(() => {
+        setSession(null);
+        void store.clear("pages").catch(() => {});
+      }),
+      "vhota:account-changed": afterWork(() => void refresh()),
+      "vhota:work-done": () => {
+        late?.();
+        late = undefined;
+      },
+    };
+    for (const [name, listener] of Object.entries(listeners)) addEventListener(name, listener);
+    return () => {
+      for (const [name, listener] of Object.entries(listeners)) removeEventListener(name, listener);
+    };
   }, [refresh]);
   const userId = session?.user.id;
   useEffect(() => (session === undefined ? undefined : startOutbox(userId)), [session === undefined, userId]);
@@ -103,4 +119,4 @@ if (import.meta.env.PROD) {
   void navigator.serviceWorker?.register("/sw.js").then(async () => (await navigator.serviceWorker.ready).active?.postMessage("refresh")).catch(() => {});
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><RouterProvider router={createBrowserRouter([{ path: "*", element: <App /> }])} /></StrictMode>);

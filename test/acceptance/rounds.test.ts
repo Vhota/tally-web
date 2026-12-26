@@ -206,7 +206,7 @@ it("accepts results only for the round the tally is in, and never in setup or cl
   const { collector, owner } = crew;
   // No form means no photo, so the round is the only thing that can be refused.
   const attempt = (round: Status) =>
-    submit(tally, collector, { round, stationId: tally.station.N1, contestId: tally.president.id, stream: 1, kind: "no_form", photos: [] });
+    submit(tally, collector, { round, stationCode: "N1", contestId: tally.president.id, stream: 1, kind: "no_form", photos: [] });
   const onlyAccepts = async (accepted: Status | null) => {
     for (const round of ["practice", "open"] as const) {
       if (round !== accepted) fails(await attempt(round), 409, "conflict");

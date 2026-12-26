@@ -143,7 +143,13 @@ export function Account() {
     setChanged(true);
   };
   const signOut = (path: string) => void out.run(async () => {
-    await api("POST", path);
+    try {
+      await api("POST", path);
+    } catch (error) {
+      if (!(error instanceof Problem) || error.code !== "offline") throw error;
+      await store.clear("pages").catch(() => {});
+      throw new Problem("offline", "There is no connection, so you are still signed in. The team and station details kept on this phone were deleted. Sign out again when you have a connection.");
+    }
     await store.clear("pages").catch(() => {});
     await refresh();
   });

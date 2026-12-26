@@ -55,6 +55,16 @@ function concat(parts: Uint8Array[]): Uint8Array {
   return all;
 }
 
+/** Runs every hour: photos that no result ever used are kept for 7 days, in case a phone is still trying. */
+export async function cleanUp(env: Env) {
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM photos WHERE submission_id IS NULL AND created_at < ?").bind(new Date(now - 7 * 86_400_000).toISOString()),
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(new Date(now).toISOString()),
+  ]);
+  await emptyTrash(env);
+}
+
 /** Deletes the files of deleted photos. Whatever fails is tried again the next time. */
 export async function emptyTrash(env: Env) {
   for (let round = 0; round < 20; round++) {

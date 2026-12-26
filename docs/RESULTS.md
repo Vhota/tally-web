@@ -41,7 +41,7 @@ What is sealed in a submission, as JSON in UTF-8:
 ```json
 {
   "round": "practice",
-  "stationId": 12,
+  "stationCode": "01020",
   "contestId": "…",
   "stream": 1,
   "kind": "result",
@@ -60,7 +60,7 @@ What is sealed in a submission, as JSON in UTF-8:
 - `result` needs 1 to 5 photos, each listed once, uploaded first by the same person in the same tally (`400` otherwise) and not attached to another submission (`409` otherwise), and a whole number from 0 to 100,000,000 for **every** candidate and no one else. `valid`, `rejected` and `cast` are whole numbers in the same range, or `null` when the form does not show them. The other kinds need `votes`, `valid`, `rejected` and `cast` to be `null` or left out, and can have 0 to 5 photos.
 - `source` is optional: the SHA-256 of the original photo file in base64url (43 characters), used to notice a reused photo.
 - `location`, `note` (up to 500 characters) and `capturedAt` are optional or `null`. In a location, `accuracy` is in metres, zero or more, and optional. The location is used once, to work out the distance to the station. **Only that distance is stored.**
-- The caller must be a collector assigned to the station: `403 forbidden` otherwise, also when the station does not exist. The phone keeps the result, so it can be sent once a manager assigns the station.
+- The caller must be a collector assigned to the station: `403 forbidden` otherwise, also when the station does not exist. `stationCode` is the station's code, ignoring case. A phone may have been out of reach while the station list was replaced, and the code still means the same station. The phone keeps the result, so it can be sent once a manager assigns the station.
 - One person can send 20 submissions for the same station, contest and stream (`409` beyond that). Every one of them is kept, also after the person leaves the team.
 
 ## For everyone else in the team

@@ -136,7 +136,7 @@ export const submit = async (tally: Sealer, user: User, content: unknown, id = n
 /** A result for the president with nothing wrong in it, unless `change` puts something wrong. */
 export const result = (tally: Ready, code: string, photoIds: string[], change: Record<string, unknown> = {}): Json => ({
   round: tally.round,
-  stationId: tally.station[code],
+  stationCode: code,
   contestId: tally.president.id,
   stream: 1,
   kind: "result",
@@ -152,7 +152,7 @@ export const votes = (contest: Json, ...figures: unknown[]) => Object.fromEntrie
 /** What a collector sends when there is no form to photograph. */
 export const report = (tally: Ready, code: string, kind: "no_form" | "access_refused" | "not_opened", change: object = {}): Json => ({
   round: tally.round,
-  stationId: tally.station[code],
+  stationCode: code,
   contestId: kind === "no_form" ? tally.president.id : null,
   stream: kind === "no_form" ? 1 : null,
   kind,

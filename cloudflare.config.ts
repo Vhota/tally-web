@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, triggers } from "cf/config";
 
 export default defineConfig({
   worker: {
@@ -8,6 +8,7 @@ export default defineConfig({
     entrypoint: "src/server/index.ts",
     // No request logs are kept: they could identify collectors.
     observability: { enabled: false },
+    triggers: [triggers.scheduled({ schedule: "17 * * * *" })],
     assets: { notFoundHandling: "single-page-application", runWorkerFirst: ["/api/*"] },
     env: {
       // The id is a placeholder. Replace it when the database is created on Cloudflare.
