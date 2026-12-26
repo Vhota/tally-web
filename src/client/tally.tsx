@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
-import { api, type Area, type Contest, type Coverage, type Problem, type Role, type Station, type Tally, useData } from "./api";
+import { api, type Area, type Contest, type Coverage, type Problem, type Role, type Station, type Status, type Tally, useData } from "./api";
+import { MyStations, OutboxNote } from "./collect";
 import { Contests } from "./contests";
 import { ImportStations } from "./import";
+import { Results } from "./results";
 import { Alert, Button, Confirm, CountrySelect, countryName, Dialog, Empty, Field, fieldError, Form, Loaded, number, plural, showDate, useAction } from "./ui";
 
 export function TallyPage() {
@@ -25,18 +27,62 @@ export function TallyPage() {
               <NavLink end={!leads} to={leads ? `${base}/stations` : base}>{role === "collector" ? "Your stations" : "Stations"}</NavLink>
               <NavLink to={`${base}/contests`}>Contests</NavLink>
               {leads && <NavLink to={`${base}/collectors`}>Collectors</NavLink>}
+              {role !== "collector" && tally.status !== "setup" && <NavLink to={`${base}/results`}>Results</NavLink>}
               {leads && <NavLink to={`${base}/settings`}>Settings</NavLink>}
             </nav>
-            {tab === "contests" ? <Contests tally={tally} canEdit={leads} />
-              : leads && tab === "import" ? <ImportStations tally={tally} onDone={reload} />
+            {role === "collector" && <OutboxNote />}
+            {tab === "contests" ? <Contests tally={tally} canEdit={leads && tally.status === "setup"} />
+              : role === "collector" ? <MyStations tallyId={tally.id} />
+              : tab === "results" ? <Results tally={tally} />
+              : leads && tab === "import" && tally.status === "setup" ? <ImportStations tally={tally} onDone={reload} />
               : leads && tab === "collectors" ? <Collectors tally={tally} />
               : leads && tab === "settings" ? <TallySettings tally={tally} role={role} onSaved={reload} />
-              : leads && !tab ? <Setup tally={tally} />
+              : leads && !tab ? <><Rounds tally={tally} role={role} onMoved={reload} /><Setup tally={tally} /></>
               : <Stations tally={tally} role={role} />}
           </>
         );
       }}
     </Loaded>
+  );
+}
+
+const ROUND_TEXT: Record<Status, { title: string; text: string }> = {
+  setup: { title: "Getting ready", text: "Collectors cannot send results yet. Start a practice round once the steps below are done." },
+  practice: { title: "Practice round", text: "Collectors can send results for practice. They are all deleted when you leave this round. Stations and contests are locked." },
+  open: { title: "Open for results", text: "Collectors can send real results. Stations and contests are locked." },
+  closed: { title: "Closed", text: "No more results are accepted. You can open the tally again." },
+};
+const MOVES: { from: Status; to: Status; label: string; warning?: string }[] = [
+  { from: "setup", to: "practice", label: "Start a practice round" },
+  { from: "setup", to: "open", label: "Open for real results", warning: "Collectors can start sending real results at once. Once a result has arrived, the stations and contests can no longer change." },
+  { from: "practice", to: "open", label: "Open for real results", warning: "This deletes every practice result and photo, and collectors can start sending real results at once." },
+  { from: "practice", to: "setup", label: "End practice", warning: "This deletes every practice result and photo. You can then change the stations and contests." },
+  { from: "open", to: "closed", label: "Close the tally", warning: "Results still waiting on collectors' phones will not be accepted unless you open it again." },
+  { from: "closed", to: "open", label: "Open it again" },
+];
+function Rounds({ tally, role, onMoved }: { tally: Tally; role: Role; onMoved: () => void }) {
+  const [asking, setAsking] = useState<(typeof MOVES)[number]>();
+  const action = useAction();
+  const { title, text } = ROUND_TEXT[tally.status];
+  const go = async ({ from, to }: { from: Status; to: Status }) => {
+    await api("POST", `/tallies/${tally.id}/status`, { from, to });
+    setAsking(undefined);
+    onMoved();
+  };
+  return (
+    <section className="card">
+      <h2>{title}</h2>
+      <p>{text}</p>
+      {action.error && !asking && <Alert>{action.error.message}</Alert>}
+      {role === "owner" ? (
+        <div className="actions">
+          {MOVES.filter((move) => move.from === tally.status).map((move, i) => (
+            <Button key={move.to} kind={i === 0 ? "primary" : "secondary"} busy={action.busy} onClick={() => { action.clear(); if (move.warning) setAsking(move); else void action.run(() => go(move)); }}>{move.label}</Button>
+          ))}
+        </div>
+      ) : <p className="muted">Only the team's owner can change this.</p>}
+      {asking && <Confirm title={`${asking.label}?`} label={asking.label} action={action} onClose={() => setAsking(undefined)} onConfirm={() => go(asking)}><p>{asking.warning}</p></Confirm>}
+    </section>
   );
 }
 
@@ -127,11 +173,11 @@ function StationTable({ tally, stations, selected, onToggle }: { tally: Tally; s
   );
 }
 
-function StationFilter({ tally, path, setPath, onSearch, pickAreas }: { tally: Tally; path: Area[]; setPath: (path: Area[]) => void; onSearch: (q: string) => void; pickAreas: boolean }) {
+function StationFilter({ tally, path, setPath, onSearch }: { tally: Tally; path: Area[]; setPath: (path: Area[]) => void; onSearch: (q: string) => void }) {
   const [text, setText] = useState("");
   return (
     <>
-      {pickAreas && <AreaPicker tally={tally} value={path} onChange={setPath} />}
+      <AreaPicker tally={tally} value={path} onChange={setPath} />
       <form className="inline" role="search" onSubmit={(e) => { e.preventDefault(); onSearch(text.trim()); }}>
         <div className="actions">
           <input type="search" aria-label="Search by code or name" placeholder="Search by code or name" value={text}
@@ -149,7 +195,7 @@ function Stations({ tally, role }: { tally: Tally; role: Role }) {
   const { stations, error, hasMore, loadMore, busy } = useStations(tally, path.at(-1), q);
   const leads = role === "owner" || role === "manager";
   if (!tally.stationCount) {
-    return role === "collector" ? <Empty title="No stations assigned to you yet"><p>They appear here as soon as a manager assigns them.</p></Empty> : (
+    return (
       <Empty title="No polling stations yet">
         <p>{leads ? "Upload a spreadsheet with one row for each polling station." : "A manager has not added them yet."}</p>
         {leads && <Link className="button primary" to={`/tallies/${tally.id}/import`}>Upload a spreadsheet</Link>}
@@ -159,8 +205,8 @@ function Stations({ tally, role }: { tally: Tally; role: Role }) {
   return (
     <>
       <div className="title-row"><h2>{plural(tally.stationCount, "station")}</h2>
-        {leads && <span className="actions"><Link className="button" to={`/tallies/${tally.id}/import`}>Replace the list</Link>{role === "owner" && <Share tally={tally} />}</span>}</div>
-      <StationFilter tally={tally} path={path} setPath={setPath} onSearch={setQ} pickAreas={role !== "collector"} />
+        {leads && <span className="actions">{tally.status === "setup" && <Link className="button" to={`/tallies/${tally.id}/import`}>Replace the list</Link>}{role === "owner" && <Share tally={tally} />}</span>}</div>
+      <StationFilter tally={tally} path={path} setPath={setPath} onSearch={setQ} />
       {error && <Alert>{error.message}</Alert>}
       {stations ? stations.length ? <StationTable tally={tally} stations={stations} /> : <p>No station matches.</p> : !error && <p role="status">Loading…</p>}
       {hasMore && <div className="actions"><Button busy={busy} onClick={loadMore}>Show more</Button></div>}
@@ -274,7 +320,7 @@ function Assign({ tally, person, onBack }: { tally: Tally; person: Coverage; onB
     <>
       <nav className="crumbs"><Button kind="quiet" onClick={onBack}>Back to collectors</Button></nav>
       <div className="title-row"><h2>{person.displayName}: {plural(shown.size, "station")}</h2>{shown.size > 0 && <Button onClick={() => { clear.clear(); setClearing(true); }}>Clear all</Button>}</div>
-      <StationFilter tally={tally} path={path} setPath={setPath} onSearch={setQ} pickAreas />
+      <StationFilter tally={tally} path={path} setPath={setPath} onSearch={setQ} />
       {area && <div className="actions">
         <Button kind="primary" busy={action.busy} onClick={() => change("", { areaId: area.id })}>Assign all of {area.name} ({number(area.stationCount)})</Button>
         <Button busy={action.busy} onClick={() => change("/remove", { areaId: area.id })}>Unassign all of {area.name}</Button>
@@ -312,10 +358,10 @@ function TallySettings({ tally, role, onSaved }: { tally: Tally; role: Role; onS
           <Button kind="primary" type="submit" busy={save.busy}>Save</Button>
         </Form>
       </section>
-      {role === "owner" && <section className="card"><h2>Delete this tally</h2><p>This removes its stations, contests and assignments for everyone.</p><Button onClick={() => { remove.clear(); setDeleting(true); }}>Delete tally</Button></section>}
+      {role === "owner" && <section className="card"><h2>Delete this tally</h2><p>This removes its stations, contests, assignments, results and photos for everyone.</p><Button onClick={() => { remove.clear(); setDeleting(true); }}>Delete tally</Button></section>}
       {deleting && (
         <Confirm title={`Delete ${tally.name}?`} action={remove} label="Delete tally" onClose={() => setDeleting(false)} onConfirm={async () => { await api("DELETE", `/tallies/${tally.id}`); navigate(`/teams/${tally.teamId}`); }}>
-          <p>This cannot be undone. {plural(tally.stationCount, "station")} will be deleted. Lists you have shared with other teams stay available.</p>
+          <p>This cannot be undone. {plural(tally.stationCount, "station")} and every result will be deleted. Lists you have shared with other teams stay available.</p>
         </Confirm>
       )}
     </>

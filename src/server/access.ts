@@ -1,24 +1,41 @@
-import { type Ctx, forbidden, notFound } from "./http";
+import { ApiError, type Ctx, forbidden, notFound } from "./http";
 
+export const STATUSES = ["setup", "practice", "open", "closed"] as const;
+export type Status = (typeof STATUSES)[number];
+/** What results refer to cannot change under them. */
+export const duringSetup = (tallyId: string) =>
+  ({ tallyId, status: "setup", message: "Collecting has started, so the stations and contests are locked. Go back to setup to change them." }) as const;
 export const ROLES = ["owner", "manager", "collector", "checker"] as const;
 export type Role = (typeof ROLES)[number];
 
 /**
  * Runs statements as one transaction, but only while the caller still has one of these roles. The role may
  * have been taken away since it was first checked, for example while a slow request was still arriving.
+ * With `during`, the tally must also still be in that round.
  */
-export async function commit<T = unknown>(c: Ctx, teamId: string, allowed: readonly Role[], statements: D1PreparedStatement[]) {
+export async function commit<T = unknown>(
+  c: Ctx, teamId: string, allowed: readonly Role[], statements: D1PreparedStatement[], during?: { tallyId: string; status: Status; message: string },
+) {
   // A statement cannot refuse by itself, so this one fails on purpose, which undoes the whole batch.
   const guard = c.env.DB.prepare(
     `SELECT CASE WHEN EXISTS (SELECT 1 FROM members WHERE team_id = ?1 AND user_id = ?2 AND role IN (SELECT value FROM json_each(?3)))
      THEN 1 ELSE json('role lost:' || ?1) END`,
   ).bind(teamId, c.get("user").id, JSON.stringify(allowed));
   try {
-    return (await c.env.DB.batch<T>([guard as D1PreparedStatement, ...statements])).slice(1);
+    const guards = [guard];
+    if (during) {
+      guards.push(
+        c.env.DB.prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM tallies WHERE id = ?1 AND status = ?2) THEN 1 ELSE json('round over:' || ?1) END")
+          .bind(during.tallyId, during.status),
+      );
+    }
+    return (await c.env.DB.batch<T>([...guards, ...statements])).slice(guards.length);
   } catch (error) {
     if (!/malformed JSON/.test(String((error as Error)?.message))) throw error;
     await teamRole(c, teamId, ...allowed);
-    throw forbidden();
+    if (!during) throw forbidden();
+    await tallyFor(c, during.tallyId);
+    throw new ApiError("conflict", during.message);
   }
 }
 
@@ -41,7 +58,7 @@ export interface TallyRow {
   electionDate: string;
   levels: string;
   stationCount: number;
-  status: string;
+  status: Status;
   visibility: string;
   createdAt: string;
 }

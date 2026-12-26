@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
+import { useOutbox } from "./outbox";
+import { store } from "./store";
 import { api, Problem, type Role, type Team, type User, useSession } from "./api";
-import { Alert, Button, CopyButton, Field, fieldError, Form, useAction } from "./ui";
+import { Alert, Button, CopyButton, Field, fieldError, Form, plural, useAction } from "./ui";
 
 /** The code is shown once, so the person has to say they kept it before moving on. */
 function RecoveryCode({ code, onDone }: { code: string; onDone: () => void }) {
@@ -124,6 +126,7 @@ export const ROLE_HELP: Record<Role, string> = {
 
 export function Account() {
   const { session, refresh } = useSession();
+  const waiting = useOutbox().items.filter((item) => item.userId === session.user.id).length;
   const [currentPassword, setCurrent] = useState("");
   const [newPassword, setNew] = useState("");
   const [changed, setChanged] = useState(false);
@@ -141,6 +144,7 @@ export function Account() {
   };
   const signOut = (path: string) => void out.run(async () => {
     await api("POST", path);
+    await store.clear("pages").catch(() => {});
     await refresh();
   });
   if (code) return <div className="narrow"><RecoveryCode code={code} onDone={() => setCode("")} /></div>;
@@ -154,6 +158,7 @@ export function Account() {
       <h1>Your account</h1>
       <section className="card">
         <dl><dt>Username</dt><dd>{session.user.username}</dd><dt>Name your team sees</dt><dd>{session.user.displayName}</dd></dl>
+        {waiting > 0 && <Alert tone="note">{plural(waiting, "result")} on this phone {waiting === 1 ? "has" : "have"} not been sent. If you sign out, {waiting === 1 ? "it stays" : "they stay"} here until you sign in again.</Alert>}
         {out.error && <Alert>{out.error.message}</Alert>}
         <div className="actions">
           <Button busy={out.busy} onClick={() => signOut("/auth/logout")}>Sign out</Button>

@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Outlet, Route, Routes, useLocation } from "react-router";
 import { Account, Join, SignIn } from "./account";
 import { api, messageOf, Problem, type Session, SessionContext } from "./api";
+import { CapturePage, OutboxNote, StationPage } from "./collect";
 import { NewTally } from "./new-tally";
+import { startOutbox } from "./outbox";
+import { store } from "./store";
 import { TallyPage } from "./tally";
 import { Home, TeamPage } from "./teams";
 import logo from "./vhota-horizontal-on-dark.svg";
@@ -53,10 +56,15 @@ function App() {
   }, []);
   useEffect(() => {
     void refresh();
-    const signedOut = () => setSession(null);
+    const signedOut = () => {
+      setSession(null);
+      void store.clear("pages").catch(() => {});
+    };
     addEventListener("vhota:signed-out", signedOut);
     return () => removeEventListener("vhota:signed-out", signedOut);
   }, [refresh]);
+  const userId = session?.user.id;
+  useEffect(() => (session === undefined ? undefined : startOutbox(userId)), [session === undefined, userId]);
   const { pathname } = useLocation();
   useEffect(() => {
     // Some browsers return a promise here, which React would take for a cleanup function.
@@ -77,16 +85,22 @@ function App() {
               <Route path="/account" element={<Account />} />
               <Route path="/teams/:teamId/new-tally" element={<NewTally />} />
               <Route path="/teams/:teamId/:tab?" element={<TeamPage />} />
-              <Route path="/tallies/:tallyId/:tab?" element={<TallyPage />} />
+              <Route path="/tallies/:tallyId/collect/:stationId" element={<StationPage />} />
+              <Route path="/tallies/:tallyId/collect/:stationId/:contestId/:stream" element={<CapturePage />} />
+              <Route path="/tallies/:tallyId/:tab?/:submissionId?" element={<TallyPage />} />
               <Route path="*" element={<Missing />} />
             </>
           ) : (
-            <Route path="*" element={<SignIn />} />
+            <Route path="*" element={<><OutboxNote /><SignIn /></>} />
           )}
         </Route>
       </Routes>
     </SessionContext>
   );
+}
+
+if (import.meta.env.PROD) {
+  void navigator.serviceWorker?.register("/sw.js").then(async () => (await navigator.serviceWorker.ready).active?.postMessage("refresh")).catch(() => {});
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>);

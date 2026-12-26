@@ -1,11 +1,14 @@
 import { Hono } from "hono";
 import { buildStructure, MAX_STATIONS } from "../shared/structure";
-import { commit, type Role, showTally, tallyFor, teamRole } from "./access";
+import { commit, duringSetup, type Role, showTally, type Status, STATUSES, tallyFor, teamRole } from "./access";
 import { signedIn } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, type App, type Ctx, IMPORT_BODY, invalid, isNotNullViolation, notFound, readBody } from "./http";
 import { copyStructure, insertStructure } from "./structures";
-import { country, date, levels, queryNumber, text } from "./validate";
+import { emptyTrash } from "./photos";
+import { country, date, levels, oneOf, queryNumber, text } from "./validate";
+
+const MOVES = { setup: ["practice", "open"], practice: ["setup", "open"], open: ["closed", "setup"], closed: ["open"] } as Record<Status, Status[]>;
 
 export async function createTally(c: Ctx) {
   const teamId = c.req.param("teamId")!;
@@ -58,7 +61,7 @@ const findArea = (c: Ctx, structureId: string, id: number) =>
   c.env.DB.prepare(`${SELECT_AREA} WHERE structure_id = ? AND id = ?`).bind(structureId, id).first<AreaRow>();
 
 /** The names from the largest area down, for each of these areas. */
-async function areaPaths(c: Ctx, structureId: string, ids: number[]): Promise<Map<number, string[]>> {
+export async function areaPaths(c: Ctx, structureId: string, ids: number[]): Promise<Map<number, string[]>> {
   const found = await c.env.DB.prepare(
     `WITH RECURSIVE up(id) AS (
        SELECT value FROM json_each(?1)
@@ -99,7 +102,36 @@ export const tallies = new Hono<App>()
       db.prepare("DELETE FROM tallies WHERE id = ?").bind(tally.id),
       db.prepare("DELETE FROM structures WHERE id = ? AND id NOT IN (SELECT structure_id FROM tallies)").bind(tally.structureId),
     ]);
+    c.executionCtx.waitUntil(emptyTrash(c.env));
     return c.body(null, 204);
+  })
+  .post("/:tallyId/status", async (c) => {
+    const { tally } = await tallyFor(c, c.req.param("tallyId"), "owner");
+    const body = await readBody(c);
+    const from = oneOf(body.from, "from", STATUSES);
+    const to = oneOf(body.to, "to", STATUSES);
+    const conflict = (message: string) => new ApiError("conflict", message);
+    const moved = "Someone else just changed this tally. Reload to see where it is now.";
+    if (from !== tally.status) throw conflict(moved);
+    if (!MOVES[from].includes(to)) throw conflict(`A tally cannot go from ${from} to ${to}.`);
+    const db = c.env.DB;
+    const count = (table: "contests" | "submissions") =>
+      db.prepare(`SELECT count(*) AS n FROM ${table} WHERE tally_id = ?`).bind(tally.id).first<{ n: number }>().then((row) => row!.n);
+    if (from === "setup" && !(tally.stationCount && (await count("contests")))) {
+      throw conflict("Add the polling stations and at least one contest first.");
+    }
+    const needsNone = from === "open" && to === "setup";
+    const wipe = from === "practice" ? [db.prepare("DELETE FROM submissions WHERE tally_id = ?").bind(tally.id)] : [];
+    if (from === "practice" || needsNone) wipe.push(db.prepare("DELETE FROM photos WHERE tally_id = ? AND submission_id IS NULL").bind(tally.id));
+    const results = await commit(c, tally.teamId, ["owner"], [
+      db
+        .prepare(`UPDATE tallies SET status = ? WHERE id = ? ${needsNone ? "AND NOT EXISTS (SELECT 1 FROM submissions WHERE tally_id = tallies.id)" : ""}`)
+        .bind(to, tally.id),
+      ...wipe,
+    ], { tallyId: tally.id, status: from, message: moved });
+    if (!results[0]!.meta.changes) throw conflict("Results have been sent, so the setup can no longer change.");
+    c.executionCtx.waitUntil(emptyTrash(c.env));
+    return c.json({ tally: showTally({ ...tally, status: to }) });
   })
 
   .post("/:tallyId/stations/import", async (c) => {
@@ -129,6 +161,7 @@ export const tallies = new Hono<App>()
     const summary = { imported: built.stations.length, areas: built.areas.length, dryRun: body.dryRun === true };
     if (summary.dryRun) return c.json(summary);
 
+    if (tally.status !== "setup") throw new ApiError("conflict", duringSetup(tally.id).message);
     const db = c.env.DB;
     const structureId = newId();
     try {
@@ -143,7 +176,7 @@ export const tallies = new Hono<App>()
         db.prepare("DELETE FROM structures WHERE id = ?").bind(tally.structureId),
         // Leaves nothing behind when the tally itself was deleted meanwhile.
         db.prepare("DELETE FROM structures WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM tallies WHERE structure_id = ?1)").bind(structureId),
-      ]);
+      ], duringSetup(tally.id));
     } catch (error) {
       throw isNotNullViolation(error) ? new ApiError("conflict", "Someone else just changed the stations. Check them before importing again.") : error;
     }

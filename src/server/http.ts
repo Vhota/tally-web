@@ -2,6 +2,7 @@ import type { Context } from "hono";
 
 export interface Env {
   DB: D1Database;
+  PHOTOS: R2Bucket;
   APP_SECRET: string;
 }
 export interface SessionUser {
@@ -40,8 +41,8 @@ export const invalid = (field: string, message: string) => new ApiError("invalid
 export const SMALL_BODY = 100 * 1024;
 export const IMPORT_BODY = 30 * 1024 * 1024;
 
-/** Reads a JSON object, stopping as soon as the body passes the limit. */
-export async function readBody(c: Ctx, limit = SMALL_BODY): Promise<Record<string, unknown>> {
+/** Reads the body, stopping as soon as it passes the limit. */
+export async function readBytes(c: Ctx, limit: number): Promise<Uint8Array> {
   const tooLarge = () => new ApiError("too_large", "This is too large to send in one go.");
   if (Number(c.req.header("Content-Length") ?? 0) > limit) throw tooLarge();
   const chunks: Uint8Array[] = [];
@@ -53,9 +54,15 @@ export async function readBody(c: Ctx, limit = SMALL_BODY): Promise<Record<strin
       chunks.push(chunk);
     }
   }
+  return new Uint8Array(await new Blob(chunks as BlobPart[]).arrayBuffer());
+}
+
+/** Reads a JSON object. */
+export async function readBody(c: Ctx, limit = SMALL_BODY): Promise<Record<string, unknown>> {
+  const bytes = await readBytes(c, limit);
   let body: unknown;
   try {
-    body = JSON.parse(await new Blob(chunks as BlobPart[]).text());
+    body = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw new ApiError("invalid", "The request is not valid JSON.");
   }

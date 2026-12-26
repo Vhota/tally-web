@@ -12,6 +12,7 @@ export default defineConfig({
     env: {
       // The id is a placeholder. Replace it when the database is created on Cloudflare.
       DB: bindings.d1({ name: "tally-web", id: "11111111-1111-4111-8111-111111111111" }),
+      PHOTOS: bindings.r2({ name: "tally-web-photos" }),
       APP_SECRET: bindings.secret(),
     },
   },

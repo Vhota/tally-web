@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { foldCase } from "../shared/text";
-import { commit, tallyFor, type TallyRow } from "./access";
+import { commit, duringSetup, tallyFor, type TallyRow } from "./access";
 import { signedIn } from "./auth";
 import { newId } from "./crypto";
 import { type App, ApiError, type Ctx, invalid, notFound, readBody } from "./http";
@@ -83,7 +83,7 @@ export const contests = new Hono<App>()
         .prepare(`INSERT INTO contests (id, tally_id, area_id, name) SELECT ?, ?, ?, ? WHERE ${SAME_STATIONS}`)
         .bind(id, tally.id, contest.areaId, contest.name, tally.id, tally.structureId),
       insertCandidates(c, id, contest.candidates),
-    ]);
+    ], duringSetup(tally.id));
     if (!created!.meta.changes) throw stale();
     return c.json({ contest: (await list(c, tally, id))[0] }, 201);
   })
@@ -104,7 +104,7 @@ export const contests = new Hono<App>()
            SELECT value ->> 'id', k.id, key, value ->> 'name', value ->> 'party' FROM json_each(?), contests k WHERE k.id = ? AND ${SAME_STATIONS}`,
         )
         .bind(JSON.stringify(contest.candidates), id, tally.id, tally.structureId),
-    ]);
+    ], duringSetup(tally.id));
     if (!changed!.meta.changes) throw stale();
     return c.json({ contest: (await list(c, tally, id))[0] });
   })
@@ -112,7 +112,7 @@ export const contests = new Hono<App>()
     const { tally } = await tallyFor(c, c.req.param("tallyId")!, "owner", "manager");
     const [deleted] = await commit(c, tally.teamId, LEADERS, [
       c.env.DB.prepare("DELETE FROM contests WHERE id = ? AND tally_id = ?").bind(c.req.param("id"), tally.id),
-    ]);
+    ], duringSetup(tally.id));
     if (!deleted!.meta.changes) throw notFound();
     return c.body(null, 204);
   });

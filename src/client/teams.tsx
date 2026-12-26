@@ -102,6 +102,7 @@ function People({ team }: { team: Team }) {
   const links = useData<{ invitations: Invitation[] }>(`/teams/${team.id}/invitations`);
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<Member>();
+  const [cutOff, setCutOff] = useState<Member>();
   const action = useAction();
   const removal = useAction();
   const reload = () => {
@@ -139,6 +140,7 @@ function People({ team }: { team: Team }) {
                       {Object.keys(ROLE_HELP).map((role) => <option key={role}>{role}</option>)}
                     </select>
                   ) : <span className="tag">{member.role}</span>}
+                  {mayRemove(member) && <Button kind="quiet" onClick={() => { removal.clear(); setCutOff(member); }} aria-label={`Sign out ${member.displayName}`}>Sign out</Button>}
                   {mayRemove(member) && <Button kind="quiet" onClick={() => { removal.clear(); setRemoving(member); }} aria-label={`Remove ${member.displayName}`}>Remove</Button>}
                 </span>
               </li>
@@ -162,6 +164,12 @@ function People({ team }: { team: Team }) {
         )}
       </Loaded>
       {inviting && <Invite team={team} onClose={() => { setInviting(false); links.reload(); }} />}
+      {cutOff && (
+        <Confirm title={`Sign out ${cutOff.displayName}?`} action={removal} label="Sign out" onClose={() => setCutOff(undefined)}
+          onConfirm={async () => { await api("POST", `/teams/${team.id}/members/${cutOff.userId}/sign-out`); setCutOff(undefined); }}>
+          <p>Use this when their phone is lost or taken. Every device they use is signed out at once. They stay in the team and can sign in again with their password.</p>
+        </Confirm>
+      )}
       {removing && (
         <Confirm title={`Remove ${removing.displayName}?`} action={removal} label="Remove" onConfirm={remove} onClose={() => setRemoving(undefined)}>
           <p>They lose access at once, and their station assignments are cleared. Every open invitation link for this team also stops working, in case they kept one.</p>

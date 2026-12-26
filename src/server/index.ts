@@ -4,6 +4,8 @@ import { assignments } from "./assignments";
 import { auth, signedIn } from "./auth";
 import { contests } from "./contests";
 import { ApiError, type App, notFound } from "./http";
+import { collecting } from "./collecting";
+import { results } from "./results";
 import { createTally, tallies } from "./tallies";
 import { invitations, teams } from "./teams";
 import { publishTemplate, templates } from "./templates";
@@ -38,6 +40,8 @@ app.route("/invitations", invitations);
 app.post("/tallies/:tallyId/template", signedIn, publishTemplate);
 app.route("/tallies/:tallyId/contests", contests);
 app.route("/tallies/:tallyId/assignments", assignments);
+app.route("/tallies/:tallyId", collecting);
+app.route("/tallies/:tallyId", results);
 app.route("/tallies", tallies);
 app.route("/templates", templates);
 

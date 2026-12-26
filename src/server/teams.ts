@@ -111,6 +111,19 @@ export const teams = new Hono<App>()
     return c.body(null, 204);
   })
 
+  .post("/:teamId/members/:userId/sign-out", async (c) => {
+    const { teamId, userId } = c.req.param();
+    const role = await teamRole(c, teamId, "owner", "manager");
+    const member = await findMember(c, teamId, userId);
+    const leads = member.role === "owner" || member.role === "manager";
+    if (role === "manager" && leads) throw forbidden();
+    await commit(c, teamId, leads ? ["owner"] : ["owner", "manager"], [
+      c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM members WHERE team_id = ? AND user_id = ? AND role = ?)")
+        .bind(userId, teamId, userId, member.role),
+    ]);
+    return c.body(null, 204);
+  })
+
   .post("/:teamId/invitations", async (c) => {
     const teamId = c.req.param("teamId");
     const myRole = await teamRole(c, teamId, "owner", "manager");
