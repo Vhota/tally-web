@@ -1,8 +1,11 @@
 import type { Context } from "hono";
+import type { Reader } from "./reading";
 
 export interface Env {
   DB: D1Database;
   PHOTOS: R2Bucket;
+  /** Workers AI, which reads the photos. Without it, checkers compare every figure by eye. */
+  AI?: Reader;
   APP_SECRET: string;
 }
 export interface SessionUser {
@@ -10,7 +13,7 @@ export interface SessionUser {
   username: string;
   displayName: string;
 }
-export type App = { Bindings: Env; Variables: { user: SessionUser; sessionHash: string } };
+export type App = { Bindings: Env; Variables: { user: SessionUser; sessionHash: string; /** The team whose log has a new entry. */ logged?: string } };
 export type Ctx = Context<App>;
 
 const STATUS = {

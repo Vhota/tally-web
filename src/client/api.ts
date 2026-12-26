@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { Flag } from "../shared/checks";
+import type { Compared, FormFigures } from "../shared/compare";
 import { store } from "./store";
 
 export type Role = "owner" | "manager" | "collector" | "checker";
@@ -23,6 +24,8 @@ export interface Template {
 }
 export interface Candidate { id?: string; name: string; party: string | null }
 export interface Contest { id: string; name: string; areaId: number | null; areaName: string | null; candidates: Candidate[] }
+export type CheckState = "waiting" | "verified" | "disputed" | "rejected";
+export type Decision = "confirm" | "correct" | "dispute" | "reject";
 export type Kind = "result" | "no_form" | "access_refused" | "not_opened";
 export interface Sent { id: string; stationId: number; contestId: string | null; stream: number | null; kind: Kind; receivedAt: string }
 /** Everything a collector's phone needs to work without a connection. */
@@ -33,12 +36,14 @@ export interface Bundle {
 }
 export interface Submission {
   id: string; kind: Kind; station: { id: number; code: string; name: string }; contest: { id: string; name: string } | null; stream: number | null;
-  flags: Flag[]; sentBy: { id: string; displayName: string } | null; receivedAt: string;
+  flags: Flag[]; sentBy: { id: string; displayName: string } | null; receivedAt: string; status: CheckState;
 }
 export interface SubmissionDetail extends Submission {
   station: Submission["station"] & { registeredVoters: number | null; areaPath: string[] };
   votes: { candidateId: string; name: string; party: string | null; votes: number }[];
   valid: number | null; rejected: number | null; cast: number | null; note: string | null; capturedAt: string | null; distance: number | null; photos: { id: string }[];
+  version: string; mine: boolean; reading: { state: "waiting" | "done" | "failed" | "off"; readAt: string | null }; comparison: Compared[]; counted: FormFigures | null;
+  decisions: { action: Decision; reason: string | null; changes: { field: string; from: number | null; to: number | null }[]; by: { id: string; displayName: string } | null; at: string }[];
 }
 export interface Coverage { userId: string; displayName: string; stationCount: number }
 

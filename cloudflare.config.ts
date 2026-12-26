@@ -8,13 +8,15 @@ export default defineConfig({
     entrypoint: "src/server/index.ts",
     // No request logs are kept: they could identify collectors.
     observability: { enabled: false },
-    triggers: [triggers.scheduled({ schedule: "17 * * * *" })],
+    triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
     assets: { notFoundHandling: "single-page-application", runWorkerFirst: ["/api/*"] },
     env: {
       // The id is a placeholder. Replace it when the database is created on Cloudflare.
       DB: bindings.d1({ name: "tally-web", id: "11111111-1111-4111-8111-111111111111" }),
       PHOTOS: bindings.r2({ name: "tally-web-photos" }),
       APP_SECRET: bindings.secret(),
+      // Reads the photos. It only runs on Cloudflare, so it is left out when testing or developing on your own computer.
+      ...(process.env.PHOTO_READING === "on" ? { AI: bindings.ai() } : {}),
     },
   },
 });

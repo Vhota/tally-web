@@ -4,6 +4,7 @@ import { commit, duringSetup, tallyFor, type TallyRow } from "./access";
 import { signedIn } from "./auth";
 import { newId } from "./crypto";
 import { type App, ApiError, type Ctx, invalid, notFound, readBody } from "./http";
+import { note } from "./log";
 import { text } from "./validate";
 
 const LEADERS = ["owner", "manager"] as const;
@@ -57,6 +58,10 @@ async function readContest(c: Ctx, tally: TallyRow) {
   return { name, areaId: areaId as number | null, candidates };
 }
 
+const describe = (contestId: string, { name, areaId, candidates }: Awaited<ReturnType<typeof readContest>>) => ({
+  contestId, name, areaId, candidates: candidates.map((candidate) => ({ name: candidate.name, party: candidate.party })),
+});
+
 const insertCandidates = (c: Ctx, contestId: string, candidates: { id: string; name: string; party: string | null }[]) =>
   c.env.DB.prepare(
     `INSERT INTO candidates (id, contest_id, position, name, party)
@@ -82,6 +87,7 @@ export const contests = new Hono<App>()
       db
         .prepare(`INSERT INTO contests (id, tally_id, area_id, name) SELECT ?, ?, ?, ? WHERE ${SAME_STATIONS}`)
         .bind(id, tally.id, contest.areaId, contest.name, tally.id, tally.structureId),
+      note(c, tally.teamId, tally.id, "contest.create", describe(id, contest)),
       insertCandidates(c, id, contest.candidates),
     ], duringSetup(tally.id));
     if (!created!.meta.changes) throw stale();
@@ -97,6 +103,7 @@ export const contests = new Hono<App>()
       db
         .prepare(`UPDATE contests SET name = ?, area_id = ? WHERE id = ? AND tally_id = ? AND ${SAME_STATIONS}`)
         .bind(contest.name, contest.areaId, id, tally.id, tally.id, tally.structureId),
+      note(c, tally.teamId, tally.id, "contest.edit", describe(id, contest)),
       db.prepare(`DELETE FROM candidates WHERE contest_id = ? AND ${SAME_STATIONS}`).bind(id, tally.id, tally.structureId),
       db
         .prepare(
@@ -112,6 +119,7 @@ export const contests = new Hono<App>()
     const { tally } = await tallyFor(c, c.req.param("tallyId")!, "owner", "manager");
     const [deleted] = await commit(c, tally.teamId, LEADERS, [
       c.env.DB.prepare("DELETE FROM contests WHERE id = ? AND tally_id = ?").bind(c.req.param("id"), tally.id),
+      note(c, tally.teamId, tally.id, "contest.delete", { contestId: c.req.param("id") }),
     ], duringSetup(tally.id));
     if (!deleted!.meta.changes) throw notFound();
     return c.body(null, 204);

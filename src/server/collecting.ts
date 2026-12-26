@@ -7,6 +7,9 @@ import { commit, showTally, type Status, tallyFor } from "./access";
 import { signedIn } from "./auth";
 import { newId } from "./crypto";
 import { type App, ApiError, type Ctx, type Env, invalid, isUniqueViolation, readBody, readBytes } from "./http";
+import { note } from "./log";
+import { fingerprint } from "./checking";
+import { readSubmission } from "./reading";
 import { cleanJpeg, emptyTrash } from "./photos";
 import { areaPaths } from "./tallies";
 import { oneOf, text, wholeNumber } from "./validate";
@@ -318,13 +321,20 @@ export const collecting = new Hono<App>()
             pictures, tally.id, userId, report.photos.length,
             tally.id, userId, station.id, report.contestId, report.stream,
           ),
+        note(c, tally.teamId, tally.id, "submission.receive", {
+          submissionId: id, stationId: station.id, contestId: report.contestId, stream: report.stream, kind: report.kind,
+          fingerprint: fingerprint(id, report.votes && { votes: report.votes, valid: report.valid, rejected: report.rejected, cast: report.cast }),
+        }),
         db
           .prepare(
             `UPDATE photos SET submission_id = ?1, position = j.key, source = j.value ->> 'source' FROM json_each(?2) j
              WHERE photos.id = j.value ->> 'id' AND photos.tally_id = ?3 AND photos.user_id = ?4 AND photos.submission_id IS NULL
-             AND changes() = 1`, // Only when the statement before this one saved the result.
+             AND changes() = 1`, // Only when the result was saved and noted just before this.
           )
           .bind(id, pictures, tally.id, userId),
+        ...(c.env.AI && report.kind === "result"
+          ? [db.prepare("INSERT OR IGNORE INTO readings (submission_id) SELECT id FROM submissions WHERE id = ?").bind(id)]
+          : []),
       ], { tallyId: tally.id, status: report.round, message: over });
     } catch (error) {
       const twin = isUniqueViolation(error) && (await arrived()); // The same result was being sent twice at once.
@@ -344,5 +354,6 @@ export const collecting = new Hono<App>()
       if (usable!.n !== report.photos.length) throw conflict("One of these photos belongs to another result.");
       throw conflict(`You have already sent this form ${REPEATS} times.`);
     }
+    if (report.kind === "result") c.executionCtx.waitUntil(readSubmission(c.env, id));
     return c.json({ id, receivedAt }, 201);
   });

@@ -56,3 +56,30 @@ export const sheet = (rows) => {
     }),
   );
 };
+
+/** Draws a results form, so that the checks for blur and darkness have something real to judge. */
+export const drawForm = async (page, { blur = 0, dark = false, title = "RESULTS FORM" } = {}) =>
+  Buffer.from(
+    await page.evaluate(([blur, dark, title]) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1500;
+      canvas.height = 2000;
+      const pen = canvas.getContext("2d");
+      pen.fillStyle = dark ? "#222" : "#f4f1ea";
+      pen.fillRect(0, 0, 1500, 2000);
+      pen.filter = blur ? `blur(${blur}px)` : "none";
+      pen.fillStyle = dark ? "#444" : "#111";
+      pen.font = "64px sans-serif";
+      [title, "Polling station 01020", "Ama Mensah ........ 120", "John Banda ........ 80", "Valid ........ 200", "Rejected ........ 4", "Cast ........ 204"].forEach((line, i) => {
+        pen.fillText(line, 120, 200 + i * 220);
+        pen.strokeRect(100, 120 + i * 220, 1300, 120);
+      });
+      return canvas.toDataURL("image/jpeg", 0.92).split(",")[1];
+    }, [blur, dark, title]),
+    "base64",
+  );
+export const photo = (buffer, name = "form.jpg") => ({ name, mimeType: "image/jpeg", buffer });
+export const enter = async (page, figures) => {
+  for (const [label, value] of Object.entries(figures)) await page.getByLabel(label, { exact: true }).fill(value);
+};
+export const RIGHT = { "Ama Mensah": "120", "John Banda": "80", "Total valid votes": "200", "Rejected or spoilt votes": "4", "Total votes cast": "204" };

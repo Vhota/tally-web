@@ -161,6 +161,7 @@ describe("what the team sees", () => {
       flags: ["totals_do_not_add_up"],
       sentBy: { id: collector.id, displayName: collector.displayName },
       receivedAt,
+      status: "waiting",
     };
     const whole = {
       ...entry,
@@ -172,10 +173,17 @@ describe("what the team sees", () => {
       note: "Agent signed twice",
       capturedAt: "2027-05-12T19:03:00.000Z",
       distance: null,
+      mine: false,
+      reading: { state: "off", readAt: null },
+      comparison: [[president.candidates[0].id, 120], [president.candidates[1].id, 180], ["valid", 300], ["rejected", 4], ["cast", 305]]
+        .map(([field, typed]) => ({ field, typed, read: null, state: "unclear" })),
+      counted: null,
+      decisions: [],
+      version: expect.any(String),
     };
     for (const user of [owner, manager, checker]) {
       const sentBy = user === checker ? null : entry.sentBy;
-      expect(await list(user, tally)).toEqual({ submissions: [{ ...entry, sentBy }], nextCursor: null, progress: { stations: 5, reported: 1 } });
+      expect(await list(user, tally)).toEqual({ submissions: [{ ...entry, sentBy }], nextCursor: null, progress: { stations: 5, reported: 1, verified: 0, waiting: 1, disputed: 0 } });
       const { photos: shown, ...rest } = await one(user, tally, id);
       expect(rest).toEqual({ ...whole, sentBy });
       expect(shown).toHaveLength(2);
@@ -211,16 +219,16 @@ describe("what the team sees", () => {
 
   it("counts the stations and those with a result, whatever is filtered", async () => {
     const { id } = await createTally(crew.owner, teamId);
-    expect(await list(crew.owner, { id })).toEqual({ submissions: [], nextCursor: null, progress: { stations: 0, reported: 0 } });
+    expect(await list(crew.owner, { id })).toEqual({ submissions: [], nextCursor: null, progress: { stations: 0, reported: 0, verified: 0, waiting: 0, disputed: 0 } });
 
     const tally = await readyTally(crew, teamId);
     const progress = async (query = "") => (await list(crew.checker, tally, query)).progress;
-    expect(await progress()).toEqual({ stations: 5, reported: 0 });
+    expect(await progress()).toEqual({ stations: 5, reported: 0, verified: 0, waiting: 0, disputed: 0 });
     await sendResult(tally, crew.collector, "N1");
     await sendResult(tally, crew.collector2, "N1", { stream: 2 });
-    expect(await progress()).toEqual({ stations: 5, reported: 1 });
+    expect(await progress()).toEqual({ stations: 5, reported: 1, verified: 0, waiting: 2, disputed: 0 });
     await sent(tally, crew.collector, report(tally, "N2", "access_refused"));
-    for (const query of ["", "?limit=1", "?flagged=1", `?stationId=${tally.station.S2}`]) expect(await progress(query), query).toEqual({ stations: 5, reported: 2 });
+    for (const query of ["", "?limit=1", "?flagged=1", `?stationId=${tally.station.S2}`]) expect(await progress(query), query).toEqual({ stations: 5, reported: 2, verified: 0, waiting: 3, disputed: 0 });
   });
 
   it("filters by flag and by station", async () => {

@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate, useParams } from "react-router";
 import { api, type Area, type Contest, type Coverage, type Problem, type Role, type Station, type Status, type Tally, useData } from "./api";
 import { MyStations } from "./collect";
 import { Contests } from "./contests";
+import { Check } from "./check";
 import { ImportStations } from "./import";
 import { Results } from "./results";
 import { Alert, Button, Confirm, CountrySelect, countryName, Dialog, Empty, Field, fieldError, Form, Loaded, number, plural, showDate, useAction } from "./ui";
@@ -27,12 +28,14 @@ export function TallyPage() {
               <NavLink end={!leads} to={leads ? `${base}/stations` : base}>{role === "collector" ? "Your stations" : "Stations"}</NavLink>
               <NavLink to={`${base}/contests`}>Contests</NavLink>
               {leads && <NavLink to={`${base}/collectors`}>Collectors</NavLink>}
+              {role !== "collector" && tally.status !== "setup" && <NavLink to={`${base}/check`}>Check</NavLink>}
               {role !== "collector" && tally.status !== "setup" && <NavLink to={`${base}/results`}>Results</NavLink>}
               {leads && <NavLink to={`${base}/settings`}>Settings</NavLink>}
             </nav>
             {tab === "contests" ? <Contests tally={tally} canEdit={leads && tally.status === "setup"} />
               : role === "collector" ? <MyStations tallyId={tally.id} />
-              : tab === "results" ? <Results tally={tally} />
+              : tab === "check" ? <Check tally={tally} role={role} />
+              : tab === "results" ? <Results tally={tally} role={role} />
               : leads && tab === "import" && tally.status === "setup" ? <ImportStations tally={tally} onDone={reload} />
               : leads && tab === "collectors" ? <Collectors tally={tally} />
               : leads && tab === "settings" ? <TallySettings tally={tally} role={role} onSaved={reload} />

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
 import { renderSVG } from "uqr";
 import { ROLE_HELP } from "./account";
+import { Activity } from "./activity";
 import { api, type Invitation, type Member, type Role, type Tally, type Team, useData, useSession } from "./api";
 import { Alert, Button, Confirm, CopyButton, countryName, Dialog, Empty, Field, fieldError, Form, Loaded, plural, Select, showDate, useAction } from "./ui";
 
@@ -58,9 +59,10 @@ export function TeamPage() {
             <nav className="tabs" aria-label="Team">
               <NavLink end to={`/teams/${team.id}`}>Tallies</NavLink>
               {leads && <NavLink to={`/teams/${team.id}/people`}>People</NavLink>}
+              {leads && <NavLink to={`/teams/${team.id}/activity`}>Activity</NavLink>}
               <NavLink to={`/teams/${team.id}/settings`}>Settings</NavLink>
             </nav>
-            {tab === "people" && leads ? <People team={team} /> : tab === "settings" ? <Settings key={team.id} team={team} onSaved={reload} /> : <Tallies team={team} tallies={tallies} />}
+            {tab === "people" && leads ? <People team={team} /> : tab === "activity" && leads ? <Activity team={team} tallies={tallies} /> : tab === "settings" ? <Settings key={team.id} team={team} onSaved={reload} /> : <Tallies team={team} tallies={tallies} />}
           </>
         );
       }}

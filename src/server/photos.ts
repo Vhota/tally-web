@@ -55,7 +55,7 @@ function concat(parts: Uint8Array[]): Uint8Array {
   return all;
 }
 
-/** Runs every hour: photos that no result ever used are kept for 7 days, in case a phone is still trying. */
+/** Runs every few minutes: photos that no result ever used are kept for 7 days, in case a phone is still trying. */
 export async function cleanUp(env: Env) {
   const now = Date.now();
   await env.DB.batch([

@@ -1,3 +1,4 @@
+import { note } from "./log";
 import { Hono } from "hono";
 import { commit, tallyFor } from "./access";
 import { signedIn } from "./auth";
@@ -11,6 +12,7 @@ const MAX_PER_TEAM = 20;
 interface TemplateRow {
   teamId: string;
   id: string;
+  name: string;
   levels: string;
   mine: number;
 }
@@ -50,8 +52,9 @@ export async function publishTemplate(c: Ctx) {
          SELECT ?, ?, id, ?, ?, ?, ?, ? FROM structures WHERE id = ?`,
       )
       .bind(id, tally.teamId, name, tally.country, source, sourceDate, new Date().toISOString(), structureId),
+    note(c, tally.teamId, tally.id, "template.publish", { templateId: id, name, source, sourceDate }),
   ]);
-  if (!results.at(-1)!.meta.changes) throw new ApiError("conflict", "The stations were just replaced. Try again.");
+  if (!results.at(-2)!.meta.changes) throw new ApiError("conflict", "The stations were just replaced. Try again.");
   return c.json({ template: await find(c, id) }, 201);
 }
 
@@ -73,6 +76,7 @@ export const templates = new Hono<App>()
     const db = c.env.DB;
     await commit(c, template.teamId, ["owner", "manager"], [
       db.prepare("DELETE FROM templates WHERE id = ?").bind(template.id),
+      note(c, template.teamId, null, "template.delete", { templateId: template.id, name: template.name }),
       db.prepare(
         `DELETE FROM structures WHERE id NOT IN (SELECT structure_id FROM templates) AND id NOT IN (SELECT structure_id FROM tallies)`,
       ),

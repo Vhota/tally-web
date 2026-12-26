@@ -4,8 +4,11 @@ import { assignments } from "./assignments";
 import { auth, signedIn } from "./auth";
 import { contests } from "./contests";
 import { ApiError, type App, type Env, notFound } from "./http";
+import { checking } from "./checking";
 import { collecting } from "./collecting";
 import { results } from "./results";
+import { linkAll, linkLog, log } from "./log";
+import { readWaiting } from "./reading";
 import { cleanUp } from "./photos";
 import { createTally, tallies } from "./tallies";
 import { invitations, teams } from "./teams";
@@ -23,6 +26,8 @@ app.use(async (c, next) => {
     }
   }
   await next();
+  const teamId = c.get("logged");
+  if (teamId) c.executionCtx.waitUntil(linkLog(c.env, teamId));
 });
 
 app.get("/me", signedIn, async (c) => {
@@ -36,6 +41,7 @@ app.get("/me", signedIn, async (c) => {
 });
 app.route("/auth", auth);
 app.post("/teams/:teamId/tallies", signedIn, createTally);
+app.route("/teams/:teamId/log", log);
 app.route("/teams", teams);
 app.route("/invitations", invitations);
 app.post("/tallies/:tallyId/template", signedIn, publishTemplate);
@@ -43,6 +49,7 @@ app.route("/tallies/:tallyId/contests", contests);
 app.route("/tallies/:tallyId/assignments", assignments);
 app.route("/tallies/:tallyId", collecting);
 app.route("/tallies/:tallyId", results);
+app.route("/tallies/:tallyId", checking);
 app.route("/tallies", tallies);
 app.route("/templates", templates);
 
@@ -62,5 +69,5 @@ app.onError((error, c) => {
 
 export default {
   fetch: app.fetch,
-  scheduled: (_controller, env, context) => context.waitUntil(cleanUp(env)),
+  scheduled: (_controller, env, context) => context.waitUntil(Promise.all([cleanUp(env), linkAll(env), readWaiting(env)])),
 } satisfies ExportedHandler<Env>;

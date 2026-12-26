@@ -5,6 +5,7 @@ import { signedIn } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, type App, type Ctx, IMPORT_BODY, invalid, isNotNullViolation, notFound, readBody } from "./http";
 import { copyStructure, insertStructure } from "./structures";
+import { note } from "./log";
 import { emptyTrash } from "./photos";
 import { country, date, levels, oneOf, queryNumber, text } from "./validate";
 
@@ -40,8 +41,9 @@ export async function createTally(c: Ctx) {
          SELECT ?, ?, id, ?, ?, ?, ? FROM structures WHERE id = ?`,
       )
       .bind(id, teamId, name, place, electionDate, new Date().toISOString(), structureId),
+    note(c, teamId, id, "tally.create", { name, country: place, electionDate }),
   ]);
-  if (!results.at(-1)!.meta.changes) throw notFound(); // The template was deleted a moment ago.
+  if (!results.at(-2)!.meta.changes) throw notFound(); // The template was deleted a moment ago.
   return c.json({ tally: showTally((await tallyFor(c, id)).tally) }, 201);
 }
 
@@ -91,7 +93,9 @@ export const tallies = new Hono<App>()
     const place = body.country === undefined ? tally.country : country(body.country);
     const electionDate = body.electionDate === undefined ? tally.electionDate : date(body.electionDate, "electionDate");
     await commit(c, tally.teamId, ["owner", "manager"], [
-      c.env.DB.prepare("UPDATE tallies SET name = ?, country = ?, election_date = ? WHERE id = ?").bind(name, place, electionDate, tally.id),
+      c.env.DB.prepare("UPDATE tallies SET name = ?1, country = ?2, election_date = ?3 WHERE id = ?4 AND (name, country, election_date) <> (?1, ?2, ?3)")
+        .bind(name, place, electionDate, tally.id),
+      note(c, tally.teamId, tally.id, "tally.edit", { name, country: place, electionDate }),
     ]);
     return c.json({ tally: showTally({ ...tally, name, country: place, electionDate }) });
   })
@@ -100,6 +104,7 @@ export const tallies = new Hono<App>()
     const db = c.env.DB;
     await commit(c, tally.teamId, ["owner"], [
       db.prepare("DELETE FROM tallies WHERE id = ?").bind(tally.id),
+      note(c, tally.teamId, tally.id, "tally.delete", { name: tally.name }),
       db.prepare("DELETE FROM structures WHERE id = ? AND id NOT IN (SELECT structure_id FROM tallies)").bind(tally.structureId),
     ]);
     c.executionCtx.waitUntil(emptyTrash(c.env));
@@ -127,6 +132,7 @@ export const tallies = new Hono<App>()
       db
         .prepare(`UPDATE tallies SET status = ? WHERE id = ? ${needsNone ? "AND NOT EXISTS (SELECT 1 FROM submissions WHERE tally_id = tallies.id)" : ""}`)
         .bind(to, tally.id),
+      note(c, tally.teamId, tally.id, "tally.status", { from, to }),
       ...wipe,
     ], { tallyId: tally.id, status: from, message: moved });
     if (!results[0]!.meta.changes) throw conflict("Results have been sent, so the setup can no longer change.");
@@ -171,6 +177,7 @@ export const tallies = new Hono<App>()
         db
           .prepare("UPDATE tallies SET structure_id = CASE WHEN structure_id = ? THEN ? END WHERE id = ?")
           .bind(tally.structureId, structureId, tally.id),
+        note(c, tally.teamId, tally.id, "stations.import", { levels: names, stations: summary.imported, areas: summary.areas }),
         db.prepare("DELETE FROM assignments WHERE tally_id = ?").bind(tally.id),
         db.prepare("DELETE FROM contests WHERE tally_id = ? AND area_id IS NOT NULL").bind(tally.id),
         db.prepare("DELETE FROM structures WHERE id = ?").bind(tally.structureId),

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { commit, tallyFor, type TallyRow } from "./access";
 import { signedIn } from "./auth";
+import { note } from "./log";
 import { type App, type Ctx, invalid, notFound, readBody } from "./http";
 
 /** SQL that picks the chosen stations, and its values. Fails when any of them is not in this tally. */
@@ -83,7 +84,10 @@ export const assignments = new Hono<App>()
       `INSERT OR IGNORE INTO assignments (tally_id, user_id, station_id) SELECT ?, ?, id FROM (${chosen.sql})
        WHERE EXISTS (${IS_COLLECTOR}) AND EXISTS (SELECT 1 FROM tallies WHERE id = ? AND structure_id = ?)`,
     ).bind(tally.id, userId, ...chosen.values, tally.teamId, userId, tally.id, tally.structureId);
-    const [added] = await commit(c, tally.teamId, LEADERS, [statement]);
+    const [added] = await commit(c, tally.teamId, LEADERS, [
+      statement,
+      note(c, tally.teamId, tally.id, "assignment.add", { userId }, true),
+    ]);
     return c.json({ added: added!.meta.changes });
   })
   .post("/remove", async (c) => {
@@ -95,6 +99,7 @@ export const assignments = new Hono<App>()
       if (body.all !== true || body.stationIds !== undefined || body.areaId !== undefined) throw invalid("all", "Choose stations, an area or everything.");
       const [removed] = await commit(c, tally.teamId, LEADERS, [
         db.prepare("DELETE FROM assignments WHERE tally_id = ? AND user_id = ?").bind(tally.id, userId),
+        note(c, tally.teamId, tally.id, "assignment.remove", { userId }, true),
       ]);
       return c.json({ removed: removed!.meta.changes });
     }
@@ -103,6 +108,7 @@ export const assignments = new Hono<App>()
       db
         .prepare(`DELETE FROM assignments WHERE tally_id = ? AND user_id = ? AND station_id IN (${chosen.sql})`)
         .bind(tally.id, userId, ...chosen.values),
+      note(c, tally.teamId, tally.id, "assignment.remove", { userId }, true),
     ]);
     return c.json({ removed: removed!.meta.changes });
   });

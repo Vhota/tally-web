@@ -3,6 +3,7 @@ import { commit, type Role, ROLES, SELECT_TALLY, showTally, type TallyRow, teamR
 import { signedIn } from "./auth";
 import { hashToken, newId, randomToken } from "./crypto";
 import { ApiError, type App, type Ctx, forbidden, isUniqueViolation, notFound, readBody } from "./http";
+import { note } from "./log";
 import { oneOf, text, wholeNumber } from "./validate";
 
 const SELECT_MEMBER = `
@@ -26,14 +27,19 @@ const lastOwner = () => new ApiError("conflict", "A team needs at least one owne
 /** True for anyone who is not an owner, and for an owner while there is another one. */
 const NOT_LAST_OWNER = "(role <> 'owner' OR (SELECT count(*) FROM members o WHERE o.team_id = members.team_id AND o.role = 'owner') > 1)";
 
+const justChanged = () => new ApiError("conflict", "This person was just changed. Try again.");
+
 /** Statements that must follow any change to a member: no assignments unless they are still a collector. */
 const dropAssignments = (c: Ctx, teamId: string, userId: string) =>
   c.env.DB.prepare(
     `DELETE FROM assignments WHERE user_id = ?1 AND tally_id IN (SELECT id FROM tallies WHERE team_id = ?2)
      AND NOT EXISTS (SELECT 1 FROM members WHERE team_id = ?2 AND user_id = ?1 AND role = 'collector')`,
   ).bind(userId, teamId);
-/** Someone who leaves or loses a role may hold invitation links, so every open link stops working. */
-const dropInvitations = (c: Ctx, teamId: string) => c.env.DB.prepare("DELETE FROM invitations WHERE team_id = ?").bind(teamId);
+/**
+ * Someone who leaves or loses a role may hold invitation links, so every open link stops working. It comes right
+ * after the note about them, and does nothing when that was not written.
+ */
+const dropInvitations = (c: Ctx, teamId: string) => c.env.DB.prepare("DELETE FROM invitations WHERE team_id = ? AND (SELECT changes()) > 0").bind(teamId);
 
 const SELECT_INVITATION = `
   SELECT id, role, max_uses AS maxUses, uses, expires_at AS expiresAt, created_at AS createdAt FROM invitations`;
@@ -48,6 +54,7 @@ export const teams = new Hono<App>()
     await db.batch([
       db.prepare("INSERT INTO teams (id, name, created_at) VALUES (?, ?, ?)").bind(id, name, now),
       db.prepare("INSERT INTO members (team_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)").bind(id, c.get("user").id, now),
+      note(c, id, null, "team.create", { name }),
     ]);
     return c.json({ team: { id, name, role: "owner" } }, 201);
   })
@@ -67,7 +74,10 @@ export const teams = new Hono<App>()
     const teamId = c.req.param("teamId");
     const role = await teamRole(c, teamId, "owner");
     const name = text((await readBody(c)).name, "name");
-    await commit(c, teamId, ["owner"], [c.env.DB.prepare("UPDATE teams SET name = ? WHERE id = ?").bind(name, teamId)]);
+    await commit(c, teamId, ["owner"], [
+      c.env.DB.prepare("UPDATE teams SET name = ?1 WHERE id = ?2 AND name <> ?1").bind(name, teamId),
+      note(c, teamId, null, "team.rename", { name }),
+    ]);
     return c.json({ team: { id: teamId, name, role } });
   })
 
@@ -85,11 +95,12 @@ export const teams = new Hono<App>()
     if (before.role !== role) {
       const db = c.env.DB;
       const [changed] = await commit(c, teamId, ["owner"], [
-        db.prepare(`UPDATE members SET role = ? WHERE team_id = ? AND user_id = ? AND ${NOT_LAST_OWNER}`).bind(role, teamId, userId),
-        dropAssignments(c, teamId, userId),
+        db.prepare(`UPDATE members SET role = ? WHERE team_id = ? AND user_id = ? AND role = ? AND ${NOT_LAST_OWNER}`).bind(role, teamId, userId, before.role),
+        note(c, teamId, null, "member.role", { userId, from: before.role, to: role }),
         ...(before.role === "owner" || before.role === "manager" ? [dropInvitations(c, teamId)] : []),
+        dropAssignments(c, teamId, userId),
       ]);
-      if (!changed!.meta.changes) throw lastOwner();
+      if (!changed!.meta.changes) throw before.role === "owner" ? lastOwner() : justChanged();
     }
     return c.json({ member: await findMember(c, teamId, userId) });
   })
@@ -103,11 +114,12 @@ export const teams = new Hono<App>()
     const db = c.env.DB;
     const [removed] = await commit(c, teamId, self ? ROLES : member.role === "owner" || member.role === "manager" ? ["owner"] : ["owner", "manager"], [
       db.prepare(`DELETE FROM members WHERE team_id = ? AND user_id = ? AND role = ? AND ${NOT_LAST_OWNER}`).bind(teamId, userId, member.role),
-      dropAssignments(c, teamId, userId),
+      note(c, teamId, null, "member.remove", { userId, role: member.role }),
       // A collector or checker who leaves by choice should not be able to cancel everyone else's links.
       ...(self && (role === "collector" || role === "checker") ? [] : [dropInvitations(c, teamId)]),
+      dropAssignments(c, teamId, userId),
     ]);
-    if (!removed!.meta.changes) throw member.role === "owner" ? lastOwner() : new ApiError("conflict", "This person was just changed. Try again.");
+    if (!removed!.meta.changes) throw member.role === "owner" ? lastOwner() : justChanged();
     return c.body(null, 204);
   })
 
@@ -120,6 +132,7 @@ export const teams = new Hono<App>()
     await commit(c, teamId, leads ? ["owner"] : ["owner", "manager"], [
       c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM members WHERE team_id = ? AND user_id = ? AND role = ?)")
         .bind(userId, teamId, userId, member.role),
+      note(c, teamId, null, "member.sign_out", { userId }),
     ]);
     return c.body(null, 204);
   })
@@ -142,7 +155,10 @@ export const teams = new Hono<App>()
     const insert = c.env.DB.prepare(
       "INSERT INTO invitations (id, team_id, token_hash, role, max_uses, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).bind(invitation.id, teamId, hashToken(token), role, maxUses, invitation.expiresAt, invitation.createdAt);
-    await commit(c, teamId, role === "manager" ? ["owner"] : ["owner", "manager"], [insert]);
+    await commit(c, teamId, role === "manager" ? ["owner"] : ["owner", "manager"], [
+      insert,
+      note(c, teamId, null, "invitation.create", { invitationId: invitation.id, role, maxUses, expiresAt: invitation.expiresAt }),
+    ]);
     return c.json({ invitation, token }, 201);
   })
   .get("/:teamId/invitations", async (c) => {
@@ -158,6 +174,7 @@ export const teams = new Hono<App>()
     await teamRole(c, teamId, "owner", "manager");
     const [deleted] = await commit(c, teamId, ["owner", "manager"], [
       c.env.DB.prepare("DELETE FROM invitations WHERE id = ? AND team_id = ?").bind(id, teamId),
+      note(c, teamId, null, "invitation.cancel", { invitationId: id }),
     ]);
     if (!deleted!.meta.changes) throw notFound();
     return c.body(null, 204);
@@ -197,6 +214,7 @@ export const invitations = new Hono<App>()
         db
           .prepare(`INSERT INTO members (team_id, user_id, role, joined_at) SELECT i.team_id, ?, i.role, ? FROM invitations i WHERE ${OPEN}`)
           .bind(userId, now, hash, now),
+        note(c, found.id, null, "member.join", { userId, role: found.role }),
         db.prepare("UPDATE invitations SET uses = uses + 1 WHERE token_hash = ? AND uses < max_uses AND expires_at > ?").bind(hash, now),
       ]);
       if (!joined!.meta.changes) throw badLink();

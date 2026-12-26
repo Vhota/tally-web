@@ -7,7 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
-import { base, browser, button, id, openPage, person, problems, register, shot } from "./lib.mjs";
+import { base, browser, button, drawForm, enter, id, openPage, person, photo, problems, register, RIGHT, shot } from "./lib.mjs";
 
 const profile = await mkdtemp(path.join(tmpdir(), "vhota-phone-"));
 /** A phone keeps its storage when it is switched off and on. */
@@ -19,33 +19,6 @@ const startPhone = async (offline = false) => {
   await context.setOffline(offline);
   return { context, page: await openPage(context) };
 };
-
-/** Draws a results form, so that the checks for blur and darkness have something real to judge. */
-const drawForm = async (page, { blur = 0, dark = false, title = "RESULTS FORM" } = {}) =>
-  Buffer.from(
-    await page.evaluate(([blur, dark, title]) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 1500;
-      canvas.height = 2000;
-      const pen = canvas.getContext("2d");
-      pen.fillStyle = dark ? "#222" : "#f4f1ea";
-      pen.fillRect(0, 0, 1500, 2000);
-      pen.filter = blur ? `blur(${blur}px)` : "none";
-      pen.fillStyle = dark ? "#444" : "#111";
-      pen.font = "64px sans-serif";
-      [title, "Polling station 01020", "Ama Mensah ........ 120", "John Banda ........ 80", "Valid ........ 200", "Rejected ........ 4", "Cast ........ 204"].forEach((line, i) => {
-        pen.fillText(line, 120, 200 + i * 220);
-        pen.strokeRect(100, 120 + i * 220, 1300, 120);
-      });
-      return canvas.toDataURL("image/jpeg", 0.92).split(",")[1];
-    }, [blur, dark, title]),
-    "base64",
-  );
-const photo = (buffer, name = "form.jpg") => ({ name, mimeType: "image/jpeg", buffer });
-const enter = async (page, figures) => {
-  for (const [label, value] of Object.entries(figures)) await page.getByLabel(label, { exact: true }).fill(value);
-};
-const RIGHT = { "Ama Mensah": "120", "John Banda": "80", "Total valid votes": "200", "Rejected or spoilt votes": "4", "Total votes cast": "204" };
 
 let phone;
 try {

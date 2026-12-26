@@ -2,9 +2,11 @@ import { Hono } from "hono";
 import type { Flag } from "../shared/checks";
 import { tallyFor, type TallyRow } from "./access";
 import { signedIn } from "./auth";
+import { compare, type FormFigures } from "../shared/compare";
+import { CHECK_STATES, type CheckState, readingState, versionOf } from "./checking";
 import { type App, type Ctx, invalid, notFound } from "./http";
 import { areaPaths } from "./tallies";
-import { queryNumber } from "./validate";
+import { oneOf, queryNumber } from "./validate";
 
 /** These two depend on other submissions, so they are worked out when someone looks. */
 const REPORTED_AGAIN = `EXISTS (SELECT 1 FROM submissions o WHERE o.tally_id = s.tally_id AND o.station_id = s.station_id AND o.id <> s.id
@@ -16,14 +18,14 @@ const PHOTO_REUSED = `(${sameBy("sha256")} OR ${sameBy("source")})`;
 const SELECT = `SELECT s.seq, s.id, s.kind, s.station_id AS stationId, t.code, t.name AS stationName, t.registered_voters AS registeredVoters, t.area_id AS areaId,
     s.contest_id AS contestId, k.name AS contestName, s.stream, s.flags, ${REPORTED_AGAIN} AS again, ${PHOTO_REUSED} AS reused,
     s.user_id AS userId, u.display_name AS displayName, s.received_at AS receivedAt, s.votes, s.valid, s.rejected, s.cast_votes AS castVotes, s.note,
-    s.distance, s.captured_at AS capturedAt
+    s.distance, s.captured_at AS capturedAt, s.status, s.counted, s.decisions
   FROM submissions s JOIN stations t ON t.structure_id = ? AND t.id = s.station_id JOIN users u ON u.id = s.user_id LEFT JOIN contests k ON k.id = s.contest_id
   WHERE s.tally_id = ?`;
 interface Row {
   seq: number; id: string; kind: string; stationId: number; code: string; stationName: string; registeredVoters: number | null; areaId: number;
   contestId: string | null; contestName: string | null; stream: number | null; flags: string; again: number; reused: number;
   userId: string; displayName: string; receivedAt: string; votes: string | null; valid: number | null; rejected: number | null; castVotes: number | null;
-  note: string | null; distance: number | null; capturedAt: string | null;
+  note: string | null; distance: number | null; capturedAt: string | null; status: CheckState; counted: string | null; decisions: number;
 }
 
 const entry = (row: Row, showSender: boolean) => ({
@@ -35,6 +37,7 @@ const entry = (row: Row, showSender: boolean) => ({
   flags: [...(JSON.parse(row.flags) as Flag[]), ...(row.reused ? ["photo_reused"] : []), ...(row.again ? ["reported_again"] : [])],
   sentBy: showSender ? { id: row.userId, displayName: row.displayName } : null,
   receivedAt: row.receivedAt,
+  status: row.status,
 });
 
 async function open(c: Ctx): Promise<{ tally: TallyRow; showSender: boolean }> {
@@ -60,16 +63,23 @@ export const results = new Hono<App>()
       where += " AND s.station_id = ?";
       values.push(stationId);
     }
+    if (query.status !== undefined) {
+      where += " AND s.status = ?";
+      values.push(oneOf(query.status, "status", CHECK_STATES));
+    }
     if (query.flagged) where += ` AND (s.flags <> '[]' OR ${REPORTED_AGAIN} OR ${PHOTO_REUSED})`;
     const found = await c.env.DB.prepare(`${SELECT}${where} ORDER BY s.seq DESC LIMIT ?`)
       .bind(tally.structureId, tally.id, ...values, limit + 1)
       .all<Row>();
     const page = found.results.slice(0, limit);
-    const reported = await c.env.DB.prepare("SELECT count(DISTINCT station_id) AS n FROM submissions WHERE tally_id = ?").bind(tally.id).first<{ n: number }>();
+    const reported = await c.env.DB.prepare(
+      `SELECT count(DISTINCT station_id) AS reported, count(*) FILTER (WHERE status = 'verified') AS verified,
+         count(*) FILTER (WHERE status = 'waiting') AS waiting, count(*) FILTER (WHERE status = 'disputed') AS disputed FROM submissions WHERE tally_id = ?`,
+    ).bind(tally.id).first();
     return c.json({
       submissions: page.map((row) => entry(row, showSender)),
       nextCursor: found.results.length > limit ? page.at(-1)!.seq : null,
-      progress: { stations: tally.stationCount, reported: reported!.n },
+      progress: { stations: tally.stationCount, ...reported },
     });
   })
 
@@ -83,6 +93,17 @@ export const results = new Hono<App>()
       .bind(row.contestId)
       .all<{ id: string; name: string; party: string | null }>();
     const photos = await db.prepare("SELECT id FROM photos WHERE submission_id = ? ORDER BY position").bind(row.id).all<{ id: string }>();
+    const [reading, decisions] = await db.batch<any>([
+      db.prepare("SELECT state, figures, read_at AS readAt FROM readings WHERE submission_id = ?").bind(row.id),
+      db
+        .prepare(
+          `SELECT d.action, d.reason, d.changes, d.at, d.user_id AS userId, u.display_name AS displayName
+           FROM decisions d JOIN users u ON u.id = d.user_id WHERE d.submission_id = ? ORDER BY d.seq`,
+        )
+        .bind(row.id),
+    ]);
+    const read = reading!.results[0] as { state: string; figures: string | null; readAt: string | null } | undefined;
+    const typed: FormFigures | null = row.votes === null ? null : { votes: JSON.parse(row.votes), valid: row.valid, rejected: row.rejected, cast: row.castVotes };
     const votes = row.votes === null ? null : (JSON.parse(row.votes) as Record<string, number>);
     const base = entry(row, showSender);
     return c.json({
@@ -97,6 +118,14 @@ export const results = new Hono<App>()
         capturedAt: row.capturedAt,
         distance: row.distance,
         photos: photos.results,
+        version: versionOf(c.env, row.decisions, read?.state ?? null),
+        mine: row.userId === c.get("user").id,
+        reading: { state: readingState(c.env, read?.state ?? null), readAt: read?.readAt ?? null },
+        comparison: typed ? compare(candidates.results.map((candidate) => candidate.id), typed, read?.figures ? JSON.parse(read.figures) : null) : [],
+        counted: row.counted === null ? null : JSON.parse(row.counted),
+        decisions: decisions!.results.map(({ action, reason, changes, at, userId, displayName }) => ({
+          action, reason, changes: JSON.parse(changes), at, by: showSender ? { id: userId, displayName } : null,
+        })),
       },
     });
   })
