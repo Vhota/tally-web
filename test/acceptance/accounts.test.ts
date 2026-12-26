@@ -21,7 +21,7 @@ describe("registering", () => {
     expect(body.recoveryCode).toEqual(expect.any(String));
     expect(body.recoveryCode.length).toBeGreaterThan(0);
     expect(res.text).not.toContain(input.password);
-    expect(ok(await client.get("/api/me"))).toEqual({ user: body.user, teams: [] });
+    expect(ok(await client.get("/api/me"))).toEqual({ user: body.user, teams: [], operator: false });
   });
 
   it("sets a cookie that scripts, other sites and plain HTTP cannot use", async () => {

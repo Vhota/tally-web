@@ -9,7 +9,7 @@ export interface User { id: string; username: string; displayName: string }
 export interface Team { id: string; name: string; role: Role }
 export interface Tally {
   id: string; teamId: string; name: string; country: string; electionDate: string;
-  levels: string[]; stationCount: number; status: Status; visibility: string; createdAt: string;
+  levels: string[]; stationCount: number; status: Status; visibility: "public" | "private"; suspended: string | null; createdAt: string;
 }
 export interface Member { userId: string; username: string; displayName: string; role: Role; joinedAt: string }
 export interface Invitation { id: string; role: Role; maxUses: number; uses: number; expiresAt: string; createdAt: string }
@@ -153,6 +153,6 @@ export const workIsDone = () => {
   window.dispatchEvent(new Event("vhota:work-done"));
 };
 
-export interface Session { user: User; teams: Team[] }
+export interface Session { user: User; teams: Team[]; operator?: boolean }
 export const SessionContext = createContext<{ session: Session; refresh: () => Promise<void> }>(null!);
 export const useSession = () => useContext(SessionContext);

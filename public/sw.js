@@ -44,7 +44,7 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  if (request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/embed/")) return;
   // The saved version opens first, as a whole and at once, however bad the signal is. The page then asks for a
   // refresh, so a new version is there the next time.
   if (request.mode === "navigate") {

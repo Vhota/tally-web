@@ -9,6 +9,7 @@ export default defineConfig({
       miniflare: {
         bindings: {
           TEST_MIGRATIONS: await readD1Migrations(path.join(import.meta.dirname, "migrations")),
+          OPERATORS: "operator-one,operator-two",
           APP_SECRET: "test-only-secret-test-only-secret-000",
         },
       },

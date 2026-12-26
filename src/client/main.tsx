@@ -4,6 +4,8 @@ import { createBrowserRouter, Link, Outlet, Route, RouterProvider, Routes, useLo
 import { Account, Join, SignIn } from "./account";
 import { api, messageOf, Problem, type Session, SessionContext, unsavedWork } from "./api";
 import { CapturePage, OutboxNote, StationPage } from "./collect";
+import { EmbedPage, PublicPage } from "./public";
+import { OperatorPage } from "./operator";
 import { NewTally } from "./new-tally";
 import { startOutbox } from "./outbox";
 import { store } from "./store";
@@ -99,6 +101,7 @@ function App() {
             <>
               <Route path="/" element={<Home />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/operator" element={<OperatorPage />} />
               <Route path="/teams/:teamId/new-tally" element={<NewTally />} />
               <Route path="/teams/:teamId/:tab?" element={<TeamPage />} />
               <Route path="/tallies/:tallyId/collect/:stationId" element={<StationPage />} />
@@ -119,4 +122,9 @@ if (import.meta.env.PROD) {
   void navigator.serviceWorker?.register("/sw.js").then(async () => (await navigator.serviceWorker.ready).active?.postMessage("refresh")).catch(() => {});
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><RouterProvider router={createBrowserRouter([{ path: "*", element: <App /> }])} /></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><RouterProvider router={createBrowserRouter([
+  // These need no account, so they do not wait to find out who is looking.
+  { path: "/results/:tallyId/:stationId?", element: <PublicPage /> },
+  { path: "/embed/:tallyId?/*", element: <EmbedPage /> },
+  { path: "*", element: <App /> },
+])} /></StrictMode>);

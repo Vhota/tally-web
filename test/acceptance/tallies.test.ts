@@ -17,7 +17,7 @@ describe("creating a tally", () => {
     const { tally } = ok(await create({ name: "General  election" }), 201);
     expect(tally).toEqual({
       id: expect.any(String), teamId, name: "General election", country: "ZA", electionDate: "2027-05-12",
-      levels: LEVELS, stationCount: 0, status: "setup", visibility: "private", createdAt: expect.any(String),
+      levels: LEVELS, stationCount: 0, status: "setup", visibility: "private", suspended: null, createdAt: expect.any(String),
     });
     expect(ok(await crew.checker.get(`/api/tallies/${tally.id}`))).toEqual({ tally, role: "checker" });
     expect(ok(await crew.checker.get(`/api/teams/${teamId}`)).tallies).toContainEqual(tally);

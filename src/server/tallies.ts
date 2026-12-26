@@ -57,7 +57,7 @@ interface AreaRow {
   lastId: number;
 }
 const SELECT_AREA = "SELECT id, parent_id AS parentId, level, name, station_count AS stationCount, last_id AS lastId FROM areas";
-const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
+export const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
 
 const findArea = (c: Ctx, structureId: string, id: number) =>
   c.env.DB.prepare(`${SELECT_AREA} WHERE structure_id = ? AND id = ?`).bind(structureId, id).first<AreaRow>();
@@ -130,14 +130,27 @@ export const tallies = new Hono<App>()
     if (from === "practice" || needsNone) wipe.push(db.prepare("DELETE FROM photos WHERE tally_id = ? AND submission_id IS NULL").bind(tally.id));
     const results = await commit(c, tally.teamId, ["owner"], [
       db
-        .prepare(`UPDATE tallies SET status = ? WHERE id = ? ${needsNone ? "AND NOT EXISTS (SELECT 1 FROM submissions WHERE tally_id = tallies.id)" : ""}`)
+        .prepare(`UPDATE tallies SET status = ?1, visibility = CASE ?1 WHEN 'setup' THEN 'private' ELSE visibility END WHERE id = ?2 ${needsNone ? "AND NOT EXISTS (SELECT 1 FROM submissions WHERE tally_id = tallies.id)" : ""}`)
         .bind(to, tally.id),
       note(c, tally.teamId, tally.id, "tally.status", { from, to }),
       ...wipe,
     ], { tallyId: tally.id, status: from, message: moved });
     if (!results[0]!.meta.changes) throw conflict("Results have been sent, so the setup can no longer change.");
     c.executionCtx.waitUntil(emptyTrash(c.env));
-    return c.json({ tally: showTally({ ...tally, status: to }) });
+    return c.json({ tally: showTally({ ...tally, status: to, visibility: to === "setup" ? "private" : tally.visibility }) });
+  })
+  .post("/:tallyId/visibility", async (c) => {
+    const { tally } = await tallyFor(c, c.req.param("tallyId"), "owner");
+    const body = await readBody(c);
+    const visibility = oneOf(body.visibility, "visibility", ["public", "private"] as const);
+    if (visibility === "public" && body.checkedLaw !== true) throw invalid("checkedLaw", "Confirm that you have checked the law on publishing results.");
+    await commit(c, tally.teamId, ["owner"], [
+      c.env.DB.prepare("UPDATE tallies SET visibility = ?1 WHERE id = ?2 AND visibility <> ?1 AND (?1 = 'private' OR status IN ('open', 'closed'))").bind(visibility, tally.id),
+      note(c, tally.teamId, tally.id, "tally.visibility", { visibility }),
+    ]);
+    const now = (await tallyFor(c, tally.id)).tally;
+    if (now.visibility !== visibility) throw new ApiError("conflict", "Open the tally for real results first. Practice results are never public.");
+    return c.json({ tally: showTally(now) });
   })
 
   .post("/:tallyId/stations/import", async (c) => {

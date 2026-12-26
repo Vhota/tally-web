@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { base, browser, button, drawForm, enter, id, person, photo, problems, register, RIGHT, shot } from "./lib.mjs";
+import { base, browser, button, call, drawForm, enter, id, person, photo, problems, register, RIGHT, shot } from "./lib.mjs";
 
 const folder = new URL("../../.cloudflare/state/v3/d1/miniflare-D1DatabaseObject/", import.meta.url);
 const database = (sql) => {
@@ -14,14 +14,6 @@ const database = (sql) => {
   db.exec(sql);
   db.close();
 };
-/** Prepares a team without going through the screens, which the other walkthroughs do. */
-const call = (page, method, path, body) =>
-  page.evaluate(async ([method, path, body]) => {
-    const response = await fetch(`/api${path}`, { method, headers: { "X-Vhota": "1", "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
-    if (!response.ok) throw new Error(`${path}: ${await response.text()}`);
-    return response.status === 204 ? undefined : response.json();
-  }, [method, path, body]);
-
 try {
   const owner = await person({ width: 1100, height: 900 });
   const checker = await person({ width: 1100, height: 900 });

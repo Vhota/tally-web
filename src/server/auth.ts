@@ -55,7 +55,7 @@ export function network(address: string): string {
  * Counts an attempt before the slow work starts, so that many guesses sent at the same moment are counted
  * too. Call the returned function when the attempt should not count after all.
  */
-async function throttle(c: Ctx, name: string, limit: number, windowMinutes: number): Promise<() => Promise<unknown>> {
+export async function throttle(c: Ctx, name: string, limit: number, windowMinutes: number): Promise<() => Promise<unknown>> {
   const db = c.env.DB;
   const address = network(c.req.header("CF-Connecting-IP") ?? "unknown");
   const bucket = keyedHash(c.env.APP_SECRET, `${name}|${address}`);

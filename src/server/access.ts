@@ -60,13 +60,14 @@ export interface TallyRow {
   stationCount: number;
   status: Status;
   visibility: string;
+  suspended: string | null;
   createdAt: string;
 }
 
 /** Selects tallies as one member sees them. Its two parameters are both the caller's user id. */
 export const SELECT_TALLY = `
   SELECT t.id, t.team_id AS teamId, t.structure_id AS structureId, t.name, t.country, t.election_date AS electionDate,
-    s.levels, t.status, t.visibility, t.created_at AS createdAt, m.role,
+    s.levels, t.status, t.visibility, t.suspended, t.created_at AS createdAt, m.role,
     CASE m.role WHEN 'collector'
       THEN (SELECT count(*) FROM assignments a WHERE a.tally_id = t.id AND a.user_id = ?)
       ELSE s.station_count END AS stationCount
@@ -83,6 +84,6 @@ export async function tallyFor(c: Ctx, tallyId: string, ...allowed: Role[]): Pro
   return { tally, role };
 }
 
-export const showTally = ({ id, teamId, name, country, electionDate, levels, stationCount, status, visibility, createdAt }: TallyRow) => ({
-  id, teamId, name, country, electionDate, levels: JSON.parse(levels) as string[], stationCount, status, visibility, createdAt,
+export const showTally = ({ id, teamId, name, country, electionDate, levels, stationCount, status, visibility, suspended, createdAt }: TallyRow) => ({
+  id, teamId, name, country, electionDate, levels: JSON.parse(levels) as string[], stationCount, status, visibility, suspended, createdAt,
 });

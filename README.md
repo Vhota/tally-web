@@ -4,7 +4,7 @@ Vhota is free and open-source parallel vote tabulation software. Use Vhota to in
 
 Anyone can create a team, set up a country's polling stations and assign people to collect results from each station on their phones.
 
-**Status: early development. Do not use it for a real election yet.** Setting up a team and its polling stations works, and so does collecting results on a phone, with or without a connection. A second person then checks each result beside its photo, and an activity log notes every change. Reading the photo automatically is built but not yet tried on real forms. The public results page and the live feed come next.
+**Status: early development. Do not use it for a real election yet.** Setting up a team and its polling stations works, and so does collecting results on a phone, with or without a connection. A second person then checks each result beside its photo, and an activity log notes every change. Reading the photo automatically is built but not yet tried on real forms. The owner can publish the verified results on a page that updates by itself, down to the photo of each form, with downloads and a widget for other websites.
 
 ## Run it on your computer
 
@@ -31,9 +31,11 @@ Set `CHROME` to the path of Chrome for the last one, and `SHOTS` to a folder if 
 
 ## How it is built
 
-A web app and its server run as one [Cloudflare Worker](https://developers.cloudflare.com/workers/) with a D1 database. `src/server` is the server, `src/client` the screens and `src/shared` the rules both use. [docs/API.md](docs/API.md), [docs/RESULTS.md](docs/RESULTS.md) and [docs/CHECKING.md](docs/CHECKING.md) describe how they talk to each other. Photos are kept in R2.
+A web app and its server run as one [Cloudflare Worker](https://developers.cloudflare.com/workers/) with a D1 database. `src/server` is the server, `src/client` the screens and `src/shared` the rules both use. [docs/API.md](docs/API.md), [docs/RESULTS.md](docs/RESULTS.md), [docs/CHECKING.md](docs/CHECKING.md) and [docs/PUBLISHING.md](docs/PUBLISHING.md) describe how they talk to each other. Photos are kept in R2.
 
 To have the figures in the photos read automatically, set `PHOTO_READING=on` when you build and deploy. This uses [Clairic](https://developers.cloudflare.com/workers-ai/models/clairic/) on Workers AI and only runs on Cloudflare. Without it, the person who checks a result compares every figure with the photo.
+
+Whoever runs a copy can take a public page down after visitors report it. Create an account, copy its id from the account page, and set it as `OPERATORS` when you build and deploy (several ids are separated by commas).
 
 ## Limits
 

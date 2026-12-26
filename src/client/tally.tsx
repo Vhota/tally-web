@@ -6,7 +6,7 @@ import { Contests } from "./contests";
 import { Check } from "./check";
 import { ImportStations } from "./import";
 import { Results } from "./results";
-import { Alert, Button, Confirm, CountrySelect, countryName, Dialog, Empty, Field, fieldError, Form, Loaded, number, plural, showDate, useAction } from "./ui";
+import { Alert, Button, Confirm, CopyButton, CountrySelect, countryName, Dialog, Empty, Field, fieldError, Form, Loaded, number, plural, showDate, useAction } from "./ui";
 
 export function TallyPage() {
   const { tallyId, tab } = useParams();
@@ -39,7 +39,7 @@ export function TallyPage() {
               : leads && tab === "import" && tally.status === "setup" ? <ImportStations tally={tally} onDone={reload} />
               : leads && tab === "collectors" ? <Collectors tally={tally} />
               : leads && tab === "settings" ? <TallySettings tally={tally} role={role} onSaved={reload} />
-              : leads && !tab ? <><Rounds tally={tally} role={role} onMoved={reload} /><Setup tally={tally} /></>
+              : leads && !tab ? <><Rounds tally={tally} role={role} onMoved={reload} /><Publishing tally={tally} role={role} onChanged={reload} /><Setup tally={tally} /></>
               : <Stations tally={tally} role={role} />}
           </>
         );
@@ -84,6 +84,48 @@ function Rounds({ tally, role, onMoved }: { tally: Tally; role: Role; onMoved: (
         </div>
       ) : <p className="muted">Only the team's owner can change this.</p>}
       {asking && <Confirm title={`${asking.label}?`} label={asking.label} action={action} onClose={() => setAsking(undefined)} onConfirm={() => go(asking)}><p>{asking.warning}</p></Confirm>}
+    </section>
+  );
+}
+
+function Publishing({ tally, role, onChanged }: { tally: Tally; role: Role; onChanged: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [checkedLaw, setChecked] = useState(false);
+  const action = useAction();
+  if (tally.status !== "open" && tally.status !== "closed") return null;
+  const isPublic = tally.visibility === "public";
+  const address = `${location.origin}/results/${tally.id}`;
+  const widget = `<iframe src="${location.origin}/embed/${tally.id}" title="${tally.name.replace(/[&"<>]/g, "")}" width="100%" height="480" style="border:0"></iframe>`;
+  const set = async (visibility: "public" | "private") => {
+    await api("POST", `/tallies/${tally.id}/visibility`, { visibility, checkedLaw });
+    setAsking(false);
+    setChecked(false);
+    onChanged();
+  };
+  return (
+    <section className="card">
+      <h2>{isPublic ? "The results are public" : "The results are private"}</h2>
+      {tally.suspended && <Alert><strong>The people who run this site took the public page down.</strong> Their reason: {tally.suspended}</Alert>}
+      <p>{isPublic ? "Anyone with the link can follow the verified results, down to the photo of each form." : "Only your team can see them. Once published, anyone can follow the verified results without an account."}</p>
+      {action.error && !asking && <Alert>{action.error.message}</Alert>}
+      {isPublic && !tally.suspended && (
+        <>
+          <input readOnly aria-label="Link to the public page" value={address} onFocus={(e) => e.target.select()} />
+          <div className="actions"><a className="button primary" href={address} target="_blank" rel="noreferrer">Open the page</a><CopyButton text={address} label="Copy link" /><CopyButton text={widget} label="Copy code for a website" /></div>
+        </>
+      )}
+      {role === "owner" ? (
+        <Button kind={isPublic ? "secondary" : "primary"} busy={action.busy} onClick={() => { action.clear(); if (isPublic) void action.run(() => set("private")); else setAsking(true); }}>{isPublic ? "Make private" : "Publish the results"}</Button>
+      ) : <p className="muted">Only the team's owner can change this.</p>}
+      {asking && (
+        <Dialog title="Publish the results?" onClose={() => setAsking(false)}>
+          {action.error && <Alert>{action.error.message}</Alert>}
+          <p>Everyone will see verified results as they come in, with the photos of the forms, any corrections and their reasons, and your team's name. Nobody on your team is named.</p>
+          <p>In some countries it is against the law to publish results before the official ones. People have been fined or jailed for it.</p>
+          <label className="check"><input type="checkbox" checked={checkedLaw} onChange={(e) => setChecked(e.target.checked)} />I have checked that our team may publish these results</label>
+          <div className="actions"><Button kind="primary" busy={action.busy} disabled={!checkedLaw} onClick={() => void action.run(() => set("public"))}>Publish</Button><Button onClick={() => setAsking(false)}>Cancel</Button></div>
+        </Dialog>
+      )}
     </section>
   );
 }

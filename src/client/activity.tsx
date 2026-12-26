@@ -23,6 +23,8 @@ function describe({ action, detail, by, person: who }: Entry): string {
     case "tally.edit": return `changed the details of the tally ${detail.name}`;
     case "tally.delete": return `deleted the tally ${detail.name}`;
     case "tally.status": return `moved the tally from ${detail.from} to ${detail.to}`;
+    case "tally.visibility": return detail.visibility === "public" ? "published the results" : "made the results private";
+    case "tally.suspend": return detail.suspended ? `took the public page down: ${detail.reason}` : "allowed the public page again";
     case "template.publish": return `shared the station list ${detail.name}`;
     case "template.delete": return `stopped sharing the station list ${detail.name}`;
     case "stations.import": return `uploaded ${plural(detail.stations, "station")}`;

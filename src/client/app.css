@@ -78,6 +78,11 @@ hr{width:100%;border:0;border-top:1px solid var(--line);margin:0}
 .tick{justify-content:flex-end;gap:var(--space-2);padding:var(--space-1) 0 0;font-size:14px}
 .history{padding-left:20px;display:grid;gap:var(--space-3)}.hash{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:14px}
 @media(min-width:800px){.compare>.photos{position:sticky;top:var(--space-4)}}
+progress{appearance:none;width:100%;height:10px;border:0;border-radius:var(--radius-pill);overflow:hidden;background:var(--waiting-bg)}
+progress::-webkit-progress-bar{background:var(--waiting-bg)}progress::-webkit-progress-value{background:var(--orange)}progress::-moz-progress-bar{background:var(--orange)}
+.wide{display:grid;gap:var(--space-2)}.totals{list-style:none;padding:0;width:100%;display:grid;gap:var(--space-4)}
+.totals li{display:grid;grid-template-columns:1fr auto;gap:var(--space-1) var(--space-4)}.totals strong{overflow-wrap:anywhere}.totals progress{grid-column:1/-1}
+.pair{display:contents}.feed{display:grid;gap:var(--space-3)}.embed{max-width:640px;padding:var(--space-4)}.embed h1{font-size:20px;line-height:28px}
 .outbox .list{width:100%}
 .scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--radius-md);max-width:100%}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:var(--space-2) var(--space-3);vertical-align:top}

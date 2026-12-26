@@ -21,6 +21,7 @@ This is the contract between the server, the screens and the acceptance tests. W
 | 413 | `too_large` | Body is over the limit (100 KB; 30 MB for an import) |
 | 422 | `import_errors` | The station import was rejected |
 | 429 | `too_many_attempts` | Slow down |
+| 503 | `busy` | Many people are asking for the same public answer. Try again in a moment |
 
 - Text is trimmed, runs of whitespace become one space, and Unicode is normalised to NFC. Unless stated, names are 1 to 120 characters after that.
 - Timestamps are ISO 8601 UTC strings. IDs of users, teams, tallies, templates, invitations and contests are opaque strings. Area and station IDs are integers that are unique only within one tally.

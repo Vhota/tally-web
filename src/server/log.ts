@@ -7,7 +7,7 @@ import { queryNumber } from "./validate";
 
 export type Action =
   | "team.create" | "team.rename" | "member.join" | "member.role" | "member.remove" | "member.sign_out" | "invitation.create" | "invitation.cancel"
-  | "tally.create" | "tally.edit" | "tally.delete" | "tally.status" | "template.publish" | "template.delete" | "stations.import"
+  | "tally.create" | "tally.edit" | "tally.delete" | "tally.status" | "tally.visibility" | "tally.suspend" | "template.publish" | "template.delete" | "stations.import"
   | "contest.create" | "contest.edit" | "contest.delete" | "assignment.add" | "assignment.remove" | "submission.receive" | "submission.decide";
 
 /**

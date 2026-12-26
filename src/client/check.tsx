@@ -213,7 +213,7 @@ function One({ tally, role, item, reload, onDone }: { tally: Tally; role: Role; 
           {mayDecide && typed && (
             <Form action={action} fields={["reason"]} onSubmit={correct as () => Promise<unknown>}>
               <p>Type what the form shows. Leave a total empty when it is not on the form.</p>
-              <Field label="Why is this corrected?" value={reason} maxLength={500} placeholder="For example, a 7 was typed as a 1" onChange={(e) => setReason(e.target.value)} error={fieldError(action, "reason")} />
+              <Field label="Why is this corrected?" hint="Everyone can read this reason once the results are public, so name no one." value={reason} maxLength={500} placeholder="For example, a 7 was typed as a 1" onChange={(e) => setReason(e.target.value)} error={fieldError(action, "reason")} />
               <div className="actions"><Button kind="primary" type="submit" busy={action.busy} disabled={!ready}>Save the correction</Button><Button onClick={() => { action.clear(); setTyped(undefined); }}>Cancel</Button></div>
             </Form>
           )}

@@ -130,18 +130,19 @@ export const checking = new Hono<App>()
     }
 
     const allowed = leads && (action === "reject" || row.status !== "waiting") ? LEADERS : CHECKERS;
+    const at = new Date().toISOString();
     let results: D1Result[];
     try {
       results = await commit(c, tally.teamId, allowed, [
         db
           .prepare(
-            `UPDATE submissions SET status = ?, counted = ?, decisions = decisions + 1, claimed_by = NULL, claimed_until = NULL
+            `UPDATE submissions SET status = ?, counted = ?, verified_at = ?, decisions = decisions + 1, claimed_by = NULL, claimed_until = NULL
              WHERE id = ? AND status = ? AND decisions = ? AND user_id <> ? AND (SELECT state FROM readings WHERE submission_id = submissions.id) IS ?`,
           )
-          .bind(to, counted && JSON.stringify(counted), id, row.status, row.decisions, userId, row.reading),
+          .bind(to, counted && JSON.stringify(counted), to === "verified" ? at : null, id, row.status, row.decisions, userId, row.reading),
         db
           .prepare("INSERT INTO decisions (submission_id, user_id, action, reason, changes, at) SELECT ?, ?, ?, ?, ?, ? WHERE changes() > 0")
-          .bind(id, userId, action, reason, JSON.stringify(changes), new Date().toISOString()),
+          .bind(id, userId, action, reason, JSON.stringify(changes), at),
         note(c, tally.teamId, tally.id, "submission.decide", { submissionId: id, decision: action, from: row.status, to, fingerprint: fingerprint(row.salt, counted) }),
       ]);
     } catch (error) {

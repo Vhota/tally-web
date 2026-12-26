@@ -9,6 +9,8 @@ import { collecting } from "./collecting";
 import { results } from "./results";
 import { linkAll, linkLog, log } from "./log";
 import { readWaiting } from "./reading";
+import { isOperator, operator } from "./operator";
+import { publicResults } from "./published";
 import { cleanUp } from "./photos";
 import { createTally, tallies } from "./tallies";
 import { invitations, teams } from "./teams";
@@ -37,7 +39,7 @@ app.get("/me", signedIn, async (c) => {
   )
     .bind(user.id)
     .all();
-  return c.json({ user, teams: found.results });
+  return c.json({ user, teams: found.results, operator: isOperator(c.env, user.id) });
 });
 app.route("/auth", auth);
 app.post("/teams/:teamId/tallies", signedIn, createTally);
@@ -52,6 +54,8 @@ app.route("/tallies/:tallyId", results);
 app.route("/tallies/:tallyId", checking);
 app.route("/tallies", tallies);
 app.route("/templates", templates);
+app.route("/public/tallies", publicResults);
+app.route("/operator", operator);
 
 app.notFound((c) => {
   const { code, message, status } = notFound();

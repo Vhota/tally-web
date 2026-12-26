@@ -163,7 +163,8 @@ export function Account() {
     <div className="narrow">
       <h1>Your account</h1>
       <section className="card">
-        <dl><dt>Username</dt><dd>{session.user.username}</dd><dt>Name your team sees</dt><dd>{session.user.displayName}</dd></dl>
+        <dl><dt>Username</dt><dd>{session.user.username}</dd><dt>Name your team sees</dt><dd>{session.user.displayName}</dd><dt>Account id</dt><dd>{session.user.id}</dd></dl>
+        {session.operator && <Link to="/operator">Reports about public pages</Link>}
         {waiting > 0 && <Alert tone="note">{plural(waiting, "result")} on this phone {waiting === 1 ? "has" : "have"} not been sent. If you sign out, {waiting === 1 ? "it stays" : "they stay"} here until you sign in again.</Alert>}
         {out.error && <Alert>{out.error.message}</Alert>}
         <div className="actions">

@@ -83,3 +83,11 @@ export const enter = async (page, figures) => {
   for (const [label, value] of Object.entries(figures)) await page.getByLabel(label, { exact: true }).fill(value);
 };
 export const RIGHT = { "Ama Mensah": "120", "John Banda": "80", "Total valid votes": "200", "Rejected or spoilt votes": "4", "Total votes cast": "204" };
+
+/** Prepares a team without going through the screens, which the other walkthroughs do. */
+export const call = (page, method, path, body) =>
+  page.evaluate(async ([method, path, body]) => {
+    const response = await fetch(`/api${path}`, { method, headers: { "X-Vhota": "1", "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+    if (!response.ok) throw new Error(`${path}: ${await response.text()}`);
+    return response.status === 204 ? undefined : response.json();
+  }, [method, path, body]);

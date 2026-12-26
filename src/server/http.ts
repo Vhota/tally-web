@@ -7,6 +7,8 @@ export interface Env {
   /** Workers AI, which reads the photos. Without it, checkers compare every figure by eye. */
   AI?: Reader;
   APP_SECRET: string;
+  /** The account ids of the people who run the site, separated by commas. */
+  OPERATORS?: string;
 }
 export interface SessionUser {
   id: string;
@@ -26,6 +28,7 @@ const STATUS = {
   conflict: 409,
   too_large: 413,
   too_many_attempts: 429,
+  busy: 503,
 } as const;
 
 /** An error whose message is safe and useful to show to the person. */

@@ -58,3 +58,16 @@ export function decodeText(bytes: Uint8Array): string {
     return new TextDecoder("windows-1252").decode(bytes);
   }
 }
+
+/**
+ * Writes one row. A text that a spreadsheet would run as a formula gets a mark in front, because names come
+ * from whoever set up the tally.
+ */
+export const csvRow = (cells: (string | number | null)[]): string =>
+  `${cells
+    .map((cell) => {
+      if (typeof cell !== "string") return cell === null ? "" : String(cell);
+      const safe = /^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell;
+      return /[",;\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+    })
+    .join(",")}\r\n`;
