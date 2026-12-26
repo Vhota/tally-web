@@ -1,6 +1,8 @@
 # Vhota tally
 
-Vhota is free and open-source parallel vote tabulation software that can be used to independently verify election results in real time. Anyone can create a team, set up a country's polling stations and assign people to collect results from each station on their phones.
+Vhota is free and open-source parallel vote tabulation software. Vhota is free and open-source parallel vote tabulation software. Use Vhota to independently collect, validate, tally, and distribute election results
+
+Anyone can create a team, set up a country's polling stations and assign people to collect results from each station on their phones.
 
 **Status: early development. Do not use it for a real election yet.** Teams, roles, invitations, polling stations, contests and assignments work. Collecting results, comparing them with a photo of the results form, the second check and the live results feed come next.
 
