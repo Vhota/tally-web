@@ -69,5 +69,5 @@ app.onError((error, c) => {
 
 export default {
   fetch: app.fetch,
-  scheduled: (_controller, env, context) => context.waitUntil(Promise.all([cleanUp(env), linkAll(env), readWaiting(env)])),
+  scheduled: (_controller, env, context) => context.waitUntil(Promise.allSettled([cleanUp(env), linkAll(env), readWaiting(env)])),
 } satisfies ExportedHandler<Env>;

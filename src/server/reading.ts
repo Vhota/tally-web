@@ -11,8 +11,13 @@ const MODEL = "@cf/cloudflare/clairic";
 const SURE = 0.9;
 const LARGEST_PHOTO = 4 * 1024 * 1024;
 const ATTEMPTS = 3;
-/** Long enough that no attempt can still be running. */
+/** An attempt right after a result arrives is cut off soon by Cloudflare. A later one may take longer. */
+const FIRST_TRY = 25_000;
+const LATER_TRY = 90_000;
+/** Longer than any attempt can run. */
 const PATIENCE = 2 * 60_000;
+/** A scheduled run is cut off after 15 minutes, so it stops starting new work well before that. */
+const RUN = 10 * 60_000;
 
 /** The part of the Workers AI binding that is used. */
 export interface Reader {
@@ -24,8 +29,8 @@ interface Contest {
 }
 type Figures = Record<string, number | null>;
 
-async function readPhoto(reader: Reader, photo: ArrayBuffer, contest: Contest): Promise<Figures> {
-  const number = (instructions: string) => ({ type: "number", integer: true, minimum: 0, maximum: MAX_VOTES, source_only: true, instructions });
+async function readPhoto(reader: Reader, photo: ArrayBuffer, contest: Contest, signal: AbortSignal): Promise<Figures> {
+  const number = (instructions: string) => ({ type: "number", integer: true, minimum: 0, maximum: MAX_VOTES, instructions });
   // Field names have to be plain, so each candidate is c1, c2 and so on.
   const fields = Object.fromEntries([
     ...contest.candidates.map(({ name, party }, i) => [
@@ -39,11 +44,12 @@ async function readPhoto(reader: Reader, photo: ArrayBuffer, contest: Contest): 
   const answer = await reader.run(
     MODEL,
     {
+      model: "clairic",
       state: `A photo of the results form of one polling station, for the contest ${JSON.stringify(contest.name)}. The figures are often written by hand.`,
       images: [{ content_type: "image/jpeg", base64: Buffer.from(photo).toString("base64") }],
       fields,
     },
-    { signal: AbortSignal.timeout(25_000) },
+    { signal },
   );
   if (typeof answer?.answers !== "object" || answer.answers === null) throw new Error("The reader gave no answers");
   const read = (field: string) => {
@@ -64,7 +70,7 @@ export function joinPages(pages: Figures[]): Figures {
 }
 
 /** Reads one submission, unless someone else is doing that or it has been tried too often. */
-export async function readSubmission(env: Env, id: string) {
+export async function readSubmission(env: Env, id: string, allowed = FIRST_TRY) {
   if (!env.AI) return;
   const db = env.DB;
   const now = Date.now();
@@ -84,14 +90,19 @@ export async function readSubmission(env: Env, id: string) {
     ]);
     if (!contests!.results.length) return; // Deleted meanwhile, with its practice round.
     const contest = { name: contests!.results[0].name, candidates: candidates!.results };
+    const signal = AbortSignal.timeout(allowed);
+    const late = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("The reader took too long"))));
+    late.catch(() => {});
     const pages: Figures[] = [];
+    // Leaving out a page would hide what stands on it, so then nothing is read.
+    const sizes = await Promise.all(photos!.results.map(async ({ key }) => (await env.PHOTOS.head(key))?.size ?? 0));
+    if (sizes.some((size) => size > LARGEST_PHOTO)) throw new Error("A photo is too large to read");
     // One at a time: a Worker has little memory, and several photos at once could fill it.
     for (const { key } of photos!.results) {
       const file = await env.PHOTOS.get(key);
       if (!file) throw new Error("A photo is missing");
-      if (file.size <= LARGEST_PHOTO) pages.push(await readPhoto(env.AI, await file.arrayBuffer(), contest));
+      pages.push(await Promise.race([readPhoto(env.AI, await file.arrayBuffer(), contest, signal), late]));
     }
-    if (!pages.length) throw new Error("The photos are too large to read");
     await db
       .prepare("UPDATE readings SET state = 'done', figures = ?, read_at = ? WHERE submission_id = ? AND state = 'waiting'")
       .bind(JSON.stringify(joinPages(pages)), new Date().toISOString(), id)
@@ -105,10 +116,13 @@ export async function readSubmission(env: Env, id: string) {
 /** Runs every few minutes, for readings that failed or were cut off. */
 export async function readWaiting(env: Env) {
   if (!env.AI) return;
+  const until = Date.now() + RUN;
   const before = new Date(Date.now() - PATIENCE).toISOString();
   await env.DB.prepare(`UPDATE readings SET state = 'failed' WHERE state = 'waiting' AND attempts >= ${ATTEMPTS} AND tried_at < ?`).bind(before).run();
   const found = await env.DB.prepare("SELECT submission_id AS id FROM readings WHERE state = 'waiting' AND (tried_at IS NULL OR tried_at < ?) ORDER BY tried_at LIMIT 40")
     .bind(before)
     .all<{ id: string }>();
-  for (let i = 0; i < found.results.length; i += 4) await Promise.all(found.results.slice(i, i + 4).map(({ id }) => readSubmission(env, id)));
+  for (let i = 0; i < found.results.length && Date.now() < until; i += 4) {
+    await Promise.all(found.results.slice(i, i + 4).map(({ id }) => readSubmission(env, id, LATER_TRY)));
+  }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { figureOf, TOTALS } from "../shared/compare";
 import { api, type Decision, Problem, type Role, type SubmissionDetail, type Tally, useData } from "./api";
 import { latinDigits } from "../shared/text";
@@ -26,7 +26,7 @@ export function Check({ tally, role }: { tally: Tally; role: Role }) {
       {error && <><Alert>{error.message}</Alert><div className="actions"><Button busy={busy} onClick={() => setTurn((n) => n + 1)}>Try again</Button></div></>}
       {!next ? !error && <p className="muted">Loading…</p> : next.submissionId ? (
         <>
-          <p className="muted">{last && `${last} `}{plural(next.waiting, "result")} left to check.</p>
+          <p className="muted">{last && `${last} `}{next.waiting >= 1000 ? "1,000 or more results" : plural(next.waiting, "result")} left to check.</p>
           <CheckOne key={next.submissionId} tally={tally} role={role} id={next.submissionId} onDone={done} />
         </>
       ) : (
@@ -53,11 +53,14 @@ export function CheckOne({ tally, role, id, onDone }: { tally: Tally; role: Role
     if (!stillReading) return;
     const timer = setTimeout(reload, 4000);
     return () => clearTimeout(timer);
-  }, [stillReading, data, reload]);
+  }, [stillReading, data, error, reload]);
   return (
-    <Loaded data={data} error={error}>
-      {({ submission }) => <One tally={tally} role={role} item={submission} reload={reload} onDone={onDone} />}
-    </Loaded>
+    <>
+      <Loaded data={data} error={error}>
+        {({ submission }) => <One tally={tally} role={role} item={submission} reload={reload} onDone={onDone} />}
+      </Loaded>
+      {onDone && error && !data && <div className="actions"><Button onClick={() => onDone("")}>Next result</Button></div>}
+    </>
   );
 }
 
@@ -69,6 +72,24 @@ function One({ tally, role, item, reload, onDone }: { tally: Tally; role: Role; 
   const [asking, setAsking] = useState<"dispute" | "reject">();
   const action = useAction();
   const send = useAction();
+  // When someone else decides meanwhile, what was typed here belongs to figures that no longer stand.
+  const [overtaken, setOvertaken] = useState(false);
+  const known = useRef(item.decisions.length);
+  useEffect(() => {
+    if (item.decisions.length === known.current) return;
+    known.current = item.decisions.length;
+    setOvertaken(true);
+    startAgain();
+  }, [item.decisions.length]);
+  const startAgain = () => {
+    setTyped(undefined);
+    setAsking(undefined);
+    setReason("");
+    setSeen(new Set());
+    setCompared(false);
+    action.clear();
+    send.clear();
+  };
   const leads = role !== "checker";
   const isResult = item.kind === "result";
   const open = item.status === "waiting" || (leads && item.status === "disputed");
@@ -92,16 +113,16 @@ function One({ tally, role, item, reload, onDone }: { tally: Tally; role: Role; 
       throw problem;
     }
     if (onDone) return onDone(DONE[decision]);
-    setTyped(undefined);
-    setAsking(undefined);
-    setReason("");
+    known.current++;
+    setOvertaken(false);
+    startAgain();
     reload();
   };
-  const startCorrecting = useCallback(() => {
+  const startCorrecting = () => {
     setReason("");
     action.clear();
     setTyped(Object.fromEntries(item.comparison.map((row) => [row.field, String(standing(row.field) ?? "")])));
-  }, [item]);
+  };
   const correct = () => {
     const figures = Object.fromEntries(Object.entries(typed!).map(([field, text]) => {
       const digits = latinDigits(text).replace(/[\s,.'’]/g, "");
@@ -146,6 +167,8 @@ function One({ tally, role, item, reload, onDone }: { tally: Tally; role: Role; 
         <div className="title-row"><h2>{item.station.code} {item.station.name}</h2><StateTag state={item.status} /></div>
         <p className="muted">{item.station.areaPath.join(", ")}</p>
       </div>
+      {overtaken && <Alert>Someone else has just decided about this result. This is how it stands now.</Alert>}
+      {onDone && !mayDecide && <div className="actions"><Button kind="primary" onClick={() => onDone("")}>Next result</Button></div>}
       {item.flags.length > 0 && <Alert><strong>Warnings</strong><ul>{item.flags.map((flag) => <li key={flag}>{FLAG_TEXT[flag]}</li>)}</ul></Alert>}
       <div className="compare">
         {item.photos.length > 0 && (

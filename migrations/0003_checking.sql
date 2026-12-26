@@ -2,10 +2,13 @@ ALTER TABLE submissions ADD COLUMN status TEXT NOT NULL DEFAULT 'waiting';
 -- The figures that count, as JSON, once a submission is verified.
 ALTER TABLE submissions ADD COLUMN counted TEXT;
 ALTER TABLE submissions ADD COLUMN decisions INTEGER NOT NULL DEFAULT 0;
+-- Mixed into the fingerprint in the log. It is deleted with the submission, and then nobody can work the figures out.
+ALTER TABLE submissions ADD COLUMN salt TEXT NOT NULL DEFAULT '';
 -- Who is looking at it now, so that two people do not check the same one.
 ALTER TABLE submissions ADD COLUMN claimed_by TEXT;
 ALTER TABLE submissions ADD COLUMN claimed_until TEXT;
 CREATE INDEX submissions_status ON submissions(tally_id, status, seq);
+CREATE INDEX submissions_claimed ON submissions(tally_id, claimed_by) WHERE claimed_by IS NOT NULL;
 -- One form has one result that counts.
 CREATE UNIQUE INDEX submissions_one_verified ON submissions(tally_id, station_id, contest_id, stream)
   WHERE status = 'verified' AND contest_id IS NOT NULL;

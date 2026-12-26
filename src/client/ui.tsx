@@ -113,9 +113,12 @@ export function Confirm({ title, children, action, label, onConfirm, onClose }: 
 }
 
 export function Loaded<T>({ data, error, children }: { data: T | undefined; error?: Problem; children: (data: T) => ReactNode }) {
-  if (data !== undefined) return <>{children(data)}</>;
-  if (error) return <Alert>{error.message}</Alert>;
-  return <p className="muted" role="status">Loading…</p>;
+  return (
+    <>
+      {error && <Alert>{error.message}</Alert>}
+      {data !== undefined ? children(data) : !error && <p className="muted" role="status">Loading…</p>}
+    </>
+  );
 }
 
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => (

@@ -1,15 +1,14 @@
 import { useState } from "react";
-import { api, type Member, type Tally, type Team, useData } from "./api";
+import { api, type Tally, type Team, useData } from "./api";
 import { KIND_TEXT, when } from "./results";
 import { Alert, Button, Empty, Loaded, plural, Select, useAction } from "./ui";
 
-interface Entry { position: number | null; at: string; by: { id: string; displayName: string }; tallyId: string | null; action: string; detail: any }
+interface Entry { position: number | null; at: string; by: { id: string; displayName: string }; person: string | null; tallyId: string | null; action: string; detail: any }
 interface Page { entries: Entry[]; nextCursor: number | null }
 
 const DECIDED: Record<string, string> = { confirm: "confirmed a result", correct: "corrected a result", dispute: "sent a result to a manager", reject: "rejected a result" };
 /** What someone did, in words. */
-function describe({ action, detail, by }: Entry, nameOf: (userId: string) => string): string {
-  const who = detail.userId && nameOf(detail.userId);
+function describe({ action, detail, by, person: who }: Entry): string {
   const self = detail.userId === by.id;
   switch (action) {
     case "team.create": return `created the team ${detail.name}`;
@@ -42,13 +41,11 @@ export function Activity({ team, tallies }: { team: Team; tallies: Tally[] }) {
   const [tallyId, setTallyId] = useState("");
   const path = `/teams/${team.id}/log?${tallyId && `tallyId=${tallyId}&`}`;
   const { data, error, reload } = useData<Page>(path);
-  const members = useData<{ members: Member[] }>(`/teams/${team.id}/members`);
   const [more, setMore] = useState<{ after?: Page; entries: Entry[]; next: number | null }>({ entries: [], next: null });
   const extra = data && more.after === data ? more : { entries: [], next: data?.nextCursor ?? null };
   const [checked, setChecked] = useState<{ ok: boolean; entries: number; lastHash: string; brokenAt: number | null }>();
   const action = useAction();
   const check = useAction();
-  const nameOf = (userId: string) => members.data?.members.find((member) => member.userId === userId)?.displayName ?? "someone who left";
   const tallyName = (id: string) => tallies.find((tally) => tally.id === id)?.name ?? "a deleted tally";
   const loadMore = () => void action.run(async () => {
     const page = await api<Page>("GET", `${path}cursor=${extra.next}`);
@@ -75,7 +72,7 @@ export function Activity({ team, tallies }: { team: Team; tallies: Tally[] }) {
         {({ entries }) => entries.length === 0 ? <Empty title="Nothing yet" /> : (
           <ul className="list rows">
             {[...entries, ...extra.entries].map((entry, i) => (
-              <li key={i}><span><strong>{entry.by.displayName}</strong> {describe(entry, nameOf)}
+              <li key={i}><span><strong>{entry.by.displayName}</strong> {describe(entry)}
                 <span className="muted block">{[entry.tallyId && !tallyId && !entry.action.startsWith("tally.") && tallyName(entry.tallyId), when(entry.at)].filter(Boolean).join(", ")}</span></span></li>
             ))}
           </ul>

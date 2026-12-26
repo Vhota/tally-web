@@ -17,7 +17,7 @@ describe("what is noted", () => {
     const entries = await entriesFrom(crew.owner, teamId, work);
     expect(actions(entries), action).toEqual([action]);
     const [entry] = entries;
-    expect(Object.keys(entry).sort()).toEqual(["action", "at", "by", "detail", "hash", "position", "previousHash", "tallyId"]);
+    expect(Object.keys(entry).sort()).toEqual(["action", "at", "by", "detail", "hash", "person", "position", "previousHash", "tallyId"]);
     expect(entry.by, action).toEqual({ id: by.id, displayName: by.displayName });
     expect(entry.at).toMatch(ISO);
     expect(entry.detail !== null && typeof entry.detail === "object" && !Array.isArray(entry.detail), `${action} detail`).toBe(true);

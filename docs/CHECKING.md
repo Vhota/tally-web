@@ -30,7 +30,7 @@ The reading starts when a result arrives and never delays or refuses it. The rea
 | `POST /api/tallies/:id/checks/next` | owner, manager, checker | `{}` | `200 {submissionId, waiting}` |
 | `POST /api/tallies/:id/submissions/:submissionId/decisions` | owner, manager, checker | see below | `201 {status, version}` |
 
-- `next` gives the oldest `waiting` submission that the caller did not send and that nobody else is checking, or `null`. It is then kept for the caller for 10 minutes, and asking again within that time gives the same one until it is decided. `waiting` is how many the caller could still check, including this one. Being kept for someone does not stop another person from deciding.
+- `next` gives the oldest `waiting` submission that the caller did not send and that nobody else is checking, or `null`. It is then kept for the caller for 10 minutes, and asking again within that time gives the same one until it is decided. `waiting` is how many the caller could still check, including this one and without those kept for others. It stops counting at 1,000. Being kept for someone does not stop another person from deciding.
 - **Nobody can decide about their own submission**: `403 forbidden`, whatever their role is now.
 
 A decision is `{action, version, reason, resolved, comparedByEye, votes, valid, rejected, cast}`:
@@ -60,9 +60,9 @@ Everything that changes a team or its tallies is noted, in the same transaction 
 | `GET /api/teams/:id/log/check` | owner, manager | `200 {ok, entries, lastHash, brokenAt}` |
 
 - Newest first. `limit` is 1 to 100 and 50 by default.
-- An entry is `{position, at, by, tallyId, action, detail, previousHash, hash}`. `by` is `{id, displayName}`. `position`, `previousHash` and `hash` are `null` for a moment after an entry is written, until it is linked to the one before. `tallyId` is `null` for changes to the team itself.
+- An entry is `{position, at, by, person, tallyId, action, detail, previousHash, hash}`. `by` is `{id, displayName}`. `person` is the name of the member that the change is about, when `detail` has a `userId`, and `null` otherwise. `position`, `previousHash` and `hash` are `null` for a moment after an entry is written, until it is linked to the one before. `tallyId` is `null` for changes to the team itself.
 - `action` is one of: `team.create`, `team.rename`, `member.join`, `member.role`, `member.remove`, `member.sign_out`, `invitation.create`, `invitation.cancel`, `tally.create`, `tally.edit`, `tally.delete`, `tally.status`, `template.publish`, `template.delete`, `stations.import`, `contest.create`, `contest.edit`, `contest.delete`, `assignment.add`, `assignment.remove`, `submission.receive`, `submission.decide`.
-- `detail` is an object that says what changed. For a submission and a decision it holds a fingerprint of the figures and not the figures themselves, so that deleted practice results do not live on in the log. It never holds an invitation token.
+- `detail` is an object that says what changed. For a submission and a decision it holds a fingerprint of the figures and not the figures themselves. A random value that is kept with the submission, and deleted with it, is part of the fingerprint, so nobody can work deleted practice results out from the log. It never holds an invitation token.
 - A request that was refused or changed nothing leaves no entry. Neither does a repeat of something already received.
 - Positions count from 1 for each team, without gaps. `hash` is the SHA-256, in lower case hexadecimal, of the UTF-8 text `JSON.stringify([previousHash, position, at, userId, tallyId, action, detail])`, where `detail` is the object exactly as returned. `previousHash` of the first entry is 64 zeros. So anyone with a copy can check it.
 - `check` reads the whole log again. `ok` is false if anything was altered or taken out, and `brokenAt` is then the first position that does not fit. `lastHash` is worth writing down somewhere else: nobody can then replace the whole log unnoticed.

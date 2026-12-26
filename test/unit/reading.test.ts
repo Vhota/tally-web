@@ -1,10 +1,12 @@
 /** Photo reading, with a stand-in for the reader: the real one only runs on Cloudflare. */
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import app from "../../src/server/index";
 import { joinPages, readSubmission, readWaiting } from "../../src/server/reading";
-import { askCheck, corrected, decision, decisionsPath, newForm } from "../acceptance/checking-helpers";
-import { jpeg, one, type Ready, readyTally, sendResult, upload } from "../acceptance/collecting-helpers";
-import { type Crew, fails, type Json, ok, registerCrew, teamFor } from "../acceptance/helpers";
+import { askCheck, askLog, corrected, decision, decisionsPath, newForm } from "../acceptance/checking-helpers";
+import { jpeg, newId, one, type Ready, readyTally, result, sealJson, sendResult, submissionsPath, upload } from "../acceptance/collecting-helpers";
+import { COOKIE, type Crew, fails, type Json, ok, ORIGIN, registerCrew, teamFor } from "../acceptance/helpers";
 
 const e = env as any;
 let crew: Crew;
@@ -47,12 +49,48 @@ describe("reading a photo", () => {
     expect(asked).toHaveLength(1);
     expect(Object.keys(asked[0].fields)).toEqual(["c1", "c2", "valid", "rejected", "cast"]);
     const { images, ...rest } = asked[0];
-    expect(images).toHaveLength(1);
+    expect(rest.model).toBe("clairic"); // Its own documentation requires this beside the full name.
+    expect(images).toEqual([{ content_type: "image/jpeg", base64: expect.stringMatching(/^\/9j\//) }]);
     for (const figure of [120, 180, 300, 304]) expect(JSON.stringify(rest)).not.toContain(String(figure));
 
     const item = await one(crew.checker, tally, id);
     expect(item.reading).toEqual({ state: "done", readAt: expect.any(String) });
     expect(compared(item)).toEqual([[120, 150, "different"], [180, 180, "same"], [300, 300, "same"], [4, null, "unclear"], [304, null, "unclear"]]);
+  });
+
+  it("starts when a result arrives", async () => {
+    const { collector, checker } = crew;
+    const id = newId();
+    const content = result(tally, "N1", [await upload(tally, collector)], { stream: 98 });
+    const request = new Request(`${ORIGIN}${submissionsPath(tally)}`, {
+      method: "POST",
+      headers: { "X-Vhota": "1", "Content-Type": "application/json", Cookie: `${COOKIE}=${collector.cookie}` },
+      body: JSON.stringify({ id, sealed: await sealJson(tally, collector, id, content) }),
+    });
+    const asked = await readWith(async (withReader) => {
+      const context = createExecutionContext();
+      const response = await app.fetch(request as any, { ...withReader, APP_SECRET: e.APP_SECRET }, context);
+      expect(response.status).toBe(201);
+      await waitOnExecutionContext(context);
+    }, RIGHT);
+    expect(asked).toHaveLength(1);
+    expect((await one(checker, tally, id)).reading.state).toBe("done");
+  });
+
+  it("reads nothing when one of the pages is too large", async () => {
+    const id = await unread();
+    const { key } = await e.DB.prepare("SELECT storage_key AS key FROM photos WHERE submission_id = ?").bind(id).first();
+    await e.PHOTOS.put(key, new Uint8Array(4 * 1024 * 1024 + 1));
+    expect(await readWith((env) => readSubmission(env, id), RIGHT)).toHaveLength(0);
+    await e.DB.prepare("DELETE FROM readings WHERE submission_id = ?").bind(id).run();
+  });
+
+  it("gives up on a reader that takes too long, and tries again later", async () => {
+    const id = await unread();
+    await readSubmission({ DB: e.DB, PHOTOS: e.PHOTOS, AI: { run: () => new Promise(() => {}) } } as any, id, 50);
+    expect(await e.DB.prepare("SELECT state, attempts FROM readings WHERE submission_id = ?").bind(id).first()).toEqual({ state: "waiting", attempts: 1 });
+    await laterOn(id);
+    await readWith((env) => readSubmission(env, id), RIGHT);
   });
 
   it.each([-1, 1.5, "120", 1e12, true])("treats %j as not read", async (value) => {
@@ -112,6 +150,14 @@ describe("checking a figure that was read differently", () => {
     }
     ok(await send("correct", { ...corrected(tally), resolved: [valid, first] }), 201);
   });
+});
+
+it("two results with the same figures have different fingerprints, so nobody can guess them", async () => {
+  for (let i = 0; i < 2; i++) await newForm(tally, crew.collector);
+  const { entries } = ok(await askLog(crew.owner, teamId, "?limit=2"));
+  expect(entries[0].detail.fingerprint).not.toBe(entries[1].detail.fingerprint);
+  const { salt } = await e.DB.prepare("SELECT salt FROM submissions WHERE id = ?").bind(entries[0].detail.submissionId).first();
+  expect(salt).toHaveLength(22);
 });
 
 it("the log cannot be altered, and it shows when someone does so anyway", async () => {

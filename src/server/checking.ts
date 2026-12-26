@@ -12,6 +12,8 @@ export const CHECK_STATES = ["waiting", "verified", "disputed", "rejected"] as c
 export type CheckState = (typeof CHECK_STATES)[number];
 const CHECKERS = ["owner", "manager", "checker"] as const;
 const LEADERS = ["owner", "manager"] as const;
+/** Counting further would cost more than it tells. */
+const COUNTED = 1000;
 const KEPT_FOR = 10 * 60_000;
 
 /** Which states each action starts from, and where it leads. */
@@ -26,10 +28,10 @@ const ACTIONS = {
 export const readingState = (env: Env, state: string | null) => (state === null || (state === "waiting" && !env.AI) ? "off" : state);
 export const versionOf = (env: Env, decisions: number, reading: string | null) => `${decisions}.${readingState(env, reading)}`;
 
-/** Lets someone see later whether figures were altered, without showing them. */
-export const fingerprint = (id: string, figures: FormFigures | null) =>
+/** Shows later whether figures were altered, without giving them away. */
+export const fingerprint = (salt: string, figures: FormFigures | null) =>
   createHash("sha256")
-    .update(JSON.stringify([id, figures && Object.entries(figures.votes).sort(([a], [b]) => (a < b ? -1 : 1)), figures?.valid, figures?.rejected, figures?.cast]))
+    .update(JSON.stringify([salt, figures && Object.entries(figures.votes).sort(([a], [b]) => (a < b ? -1 : 1)), figures?.valid, figures?.rejected, figures?.cast]))
     .digest("hex");
 
 export function readVotes(value: unknown, candidateIds: string[]): Record<string, number> {
@@ -43,7 +45,7 @@ export function readVotes(value: unknown, candidateIds: string[]): Record<string
 
 interface Row {
   userId: string; kind: string; contestId: string | null; status: CheckState; decisions: number; votes: string | null;
-  valid: number | null; rejected: number | null; castVotes: number | null; counted: string | null; reading: string | null; figures: string | null;
+  valid: number | null; rejected: number | null; castVotes: number | null; counted: string | null; reading: string | null; figures: string | null; salt: string;
 }
 
 export const checking = new Hono<App>()
@@ -58,11 +60,12 @@ export const checking = new Hono<App>()
       db
         .prepare(
           `UPDATE submissions SET claimed_by = ?2, claimed_until = ?4 WHERE id = coalesce(
-             (SELECT id FROM submissions WHERE ${free} AND claimed_by = ?2 AND claimed_until > ?3 ORDER BY seq LIMIT 1),
+             (SELECT id FROM submissions INDEXED BY submissions_claimed
+                WHERE tally_id = ?1 AND claimed_by = ?2 AND claimed_until > ?3 AND status = 'waiting' AND user_id <> ?2 ORDER BY seq LIMIT 1),
              (SELECT id FROM submissions WHERE ${free} ORDER BY seq LIMIT 1)) RETURNING id`,
         )
         .bind(tally.id, userId, now, until),
-      db.prepare(`SELECT count(*) AS n FROM submissions WHERE ${free}`).bind(tally.id, userId, now),
+      db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM submissions WHERE ${free} LIMIT ${COUNTED})`).bind(tally.id, userId, now),
     ]);
     return c.json({ submissionId: kept!.results[0]?.id ?? null, waiting: waiting!.results[0].n });
   })
@@ -74,7 +77,7 @@ export const checking = new Hono<App>()
     const userId = c.get("user").id;
     const row = await db
       .prepare(
-        `SELECT s.user_id AS userId, s.kind, s.contest_id AS contestId, s.status, s.decisions, s.votes, s.valid, s.rejected, s.cast_votes AS castVotes, s.counted,
+        `SELECT s.user_id AS userId, s.kind, s.contest_id AS contestId, s.status, s.decisions, s.votes, s.valid, s.rejected, s.cast_votes AS castVotes, s.counted, s.salt,
            r.state AS reading, r.figures FROM submissions s LEFT JOIN readings r ON r.submission_id = s.id WHERE s.id = ? AND s.tally_id = ?`,
       )
       .bind(id, tally.id)
@@ -139,7 +142,7 @@ export const checking = new Hono<App>()
         db
           .prepare("INSERT INTO decisions (submission_id, user_id, action, reason, changes, at) SELECT ?, ?, ?, ?, ?, ? WHERE changes() > 0")
           .bind(id, userId, action, reason, JSON.stringify(changes), new Date().toISOString()),
-        note(c, tally.teamId, tally.id, "submission.decide", { submissionId: id, decision: action, from: row.status, to, fingerprint: fingerprint(id, counted) }),
+        note(c, tally.teamId, tally.id, "submission.decide", { submissionId: id, decision: action, from: row.status, to, fingerprint: fingerprint(row.salt, counted) }),
       ]);
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;

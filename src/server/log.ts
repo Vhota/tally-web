@@ -60,7 +60,7 @@ export async function linkLog(env: Env, teamId: string) {
 /** Links what a request left behind, for example because it was cut off. */
 export async function linkAll(env: Env) {
   const teams = await env.DB.prepare("SELECT DISTINCT team_id AS id FROM log WHERE hash IS NULL LIMIT 100").all<{ id: string }>();
-  for (const team of teams.results) await linkLog(env, team.id);
+  for (const team of teams.results) await linkLog(env, team.id).catch(() => console.error("Linking a log failed"));
 }
 
 const PAGE = 2000;
@@ -89,11 +89,11 @@ export const log = new Hono<App>()
     const cursor = queryNumber(c.req.query("cursor"), "cursor", 0, Number.MAX_SAFE_INTEGER) ?? Number.MAX_SAFE_INTEGER;
     const tallyId = c.req.query("tallyId");
     const found = await c.env.DB.prepare(
-      `SELECT e.*, u.display_name AS displayName FROM (${SELECT_ENTRY} WHERE l.team_id = ? AND l.id < ? ${tallyId === undefined ? "" : "AND l.tally_id = ?"}
-       ORDER BY l.id DESC LIMIT ?) e JOIN users u ON u.id = e.userId ORDER BY e.id DESC`,
+      `SELECT e.*, u.display_name AS displayName, p.display_name AS person FROM (${SELECT_ENTRY} WHERE l.team_id = ? AND l.id < ? ${tallyId === undefined ? "" : "AND l.tally_id = ?"}
+       ORDER BY l.id DESC LIMIT ?) e JOIN users u ON u.id = e.userId LEFT JOIN users p ON p.id = e.detail ->> 'userId' ORDER BY e.id DESC`,
     )
       .bind(teamId, cursor, ...(tallyId === undefined ? [] : [tallyId]), limit + 1)
-      .all<Entry & { displayName: string }>();
+      .all<Entry & { displayName: string; person: string | null }>();
     const page = found.results.slice(0, limit);
     return c.json({
       entries: page.map(({ id: _, userId, displayName, detail, ...entry }) => ({ ...entry, by: { id: userId, displayName }, detail: JSON.parse(detail) })),

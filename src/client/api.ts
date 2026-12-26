@@ -129,7 +129,11 @@ export function useData<T>(path: string | null) {
     let current = true;
     api<T>("GET", path).then(
       (data) => current && setState({ path, data }),
-      (error) => current && setState({ path, error }),
+      (error) => current && setState((before) => {
+        // Without a connection, what was loaded before stays, and so does what someone is typing into it.
+        const keep = before.path === path && error instanceof Problem && (error.code === "offline" || error.code === "internal");
+        return { path, data: keep ? before.data : undefined, error };
+      }),
     );
     return () => {
       current = false;

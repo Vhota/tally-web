@@ -304,26 +304,27 @@ export const collecting = new Hono<App>()
     const pictures = JSON.stringify(report.photos);
     // The photos must all be the sender's own and still free, or nothing is saved.
     const free = `(SELECT count(*) FROM json_each(?) j JOIN photos p ON p.id = j.value ->> 'id' AND p.tally_id = ? AND p.user_id = ? AND p.submission_id IS NULL)`;
+    const salt = newId();
     const receivedAt = new Date().toISOString();
     let results: D1Result[];
     try {
       results = await commit(c, tally.teamId, ["collector"], [
         db
           .prepare(
-            `INSERT INTO submissions (id, tally_id, user_id, station_id, contest_id, stream, kind, votes, valid, rejected, cast_votes, note, distance, flags, captured_at, received_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (${IS_ASSIGNED} = ?) AND ${free} = ?
+            `INSERT INTO submissions (id, tally_id, user_id, station_id, contest_id, stream, kind, votes, valid, rejected, cast_votes, note, distance, flags, captured_at, received_at, salt)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (${IS_ASSIGNED} = ?) AND ${free} = ?
              AND (SELECT count(*) FROM submissions WHERE tally_id = ? AND user_id = ? AND station_id = ? AND contest_id IS ? AND stream IS ?) < ${REPEATS}`,
           )
           .bind(
             id, tally.id, userId, station.id, report.contestId, report.stream, report.kind, report.votes && JSON.stringify(report.votes),
-            report.valid, report.rejected, report.cast, report.note, distance, JSON.stringify(flags), report.capturedAt, receivedAt,
+            report.valid, report.rejected, report.cast, report.note, distance, JSON.stringify(flags), report.capturedAt, receivedAt, salt,
             tally.id, userId, station.id,
             pictures, tally.id, userId, report.photos.length,
             tally.id, userId, station.id, report.contestId, report.stream,
           ),
         note(c, tally.teamId, tally.id, "submission.receive", {
           submissionId: id, stationId: station.id, contestId: report.contestId, stream: report.stream, kind: report.kind,
-          fingerprint: fingerprint(id, report.votes && { votes: report.votes, valid: report.valid, rejected: report.rejected, cast: report.cast }),
+          fingerprint: fingerprint(salt, report.votes && { votes: report.votes, valid: report.valid, rejected: report.rejected, cast: report.cast }),
         }),
         db
           .prepare(

@@ -38,7 +38,7 @@ try {
     await call(page, "POST", "/invitations/accept", { token });
   }
   const { tally } = await call(owner, "POST", `/teams/${team.id}/tallies`, { name: "2027 general election", country: "ZA", electionDate: "2027-05-12", levels: ["Province", "Station"] });
-  const stations = ["Hill School", "River Hall", "Market Hall"].map((name, i) => ({ row: i + 2, areas: ["North"], code: `0102${i}`, name, registeredVoters: 500 }));
+  const stations = ["Hill School", "River Hall", "Market Hall", "Lake School"].map((name, i) => ({ row: i + 2, areas: ["North"], code: `0102${i}`, name, registeredVoters: 500 }));
   await call(owner, "POST", `/tallies/${tally.id}/stations/import`, { levels: ["Province", "Station"], stations });
   await call(owner, "POST", `/tallies/${tally.id}/contests`, { name: "President", areaId: null, candidates: [{ name: "Ama Mensah", party: "Unity Party" }, { name: "John Banda", party: null }] });
   const { user } = await call(collector, "GET", "/me");
@@ -60,6 +60,7 @@ try {
   await send("Hill School", RIGHT);
   await send("River Hall", { ...RIGHT, "Ama Mensah": "170", "Total valid votes": "250", "Total votes cast": "254" });
   await send("Market Hall", RIGHT);
+  await send("Lake School", RIGHT);
   const { submissions } = await call(owner, "GET", `/tallies/${tally.id}/submissions`);
   const river = submissions.find((item) => item.station.name === "River Hall").id;
   const { submission } = await call(owner, "GET", `/tallies/${tally.id}/submissions/${river}`);
@@ -70,7 +71,7 @@ try {
   await checker.goto(`${base}/tallies/${tally.id}`);
   await checker.getByRole("link", { name: "Check", exact: true }).click();
   await checker.getByRole("heading", { name: /Hill School/ }).waitFor();
-  await checker.getByText("3 results left to check").waitFor();
+  await checker.getByText("4 results left to check").waitFor();
   assert.ok(await button(checker, "The figures are right").isDisabled());
   assert.equal(await checker.getByText("Sipho K").count(), 0);
   await checker.getByLabel("I compared every figure with the photo").check();
@@ -99,11 +100,36 @@ try {
   await button(checker, "Send to a manager").click();
   await checker.getByLabel("What is wrong?").fill("The stamp is missing");
   await checker.getByRole("dialog").getByRole("button", { name: "Send" }).click();
+
+  // The photo is still being read, the connection drops for a moment, and then someone else decides first.
+  await checker.getByRole("heading", { name: /Lake School/ }).waitFor();
+  const lake = submissions.find((item) => item.station.name === "Lake School").id;
+  const detail = `**/api/tallies/${tally.id}/submissions/${lake}`;
+  await checker.route(detail, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.submission.reading.state = "waiting";
+    await route.fulfill({ response, json: body });
+  });
+  await checker.reload();
+  await checker.getByText("The photo is still being read.").waitFor();
+  await button(checker, "Correct a figure").click();
+  await checker.getByLabel("Correct figure: Ama Mensah").fill("121");
+  await checker.route(detail, (route) => route.abort());
+  await checker.getByText("No connection.").waitFor();
+  assert.equal(await checker.getByLabel("Correct figure: Ama Mensah").inputValue(), "121");
+  await checker.unroute(detail);
+  const { version } = (await call(owner, "GET", `/tallies/${tally.id}/submissions/${lake}`)).submission;
+  await call(owner, "POST", `/tallies/${tally.id}/submissions/${lake}/decisions`, { action: "confirm", version, comparedByEye: true });
+  await checker.getByText("Someone else has just decided about this result.").waitFor();
+  assert.equal(await checker.getByLabel("Correct figure: Ama Mensah").count(), 0);
+  await shot(checker, "38-overtaken");
+  await button(checker, "Next result").click();
   await checker.getByRole("heading", { name: "Nothing to check right now" }).waitFor();
 
   // The owner settles it, and everything is in the log.
   await owner.goto(`${base}/tallies/${tally.id}/results`);
-  await owner.getByText("2 verified, 0 to check, 1 with a manager.").waitFor();
+  await owner.getByText("3 verified, 0 to check, 1 with a manager.").waitFor();
   await shot(owner, "34-results-states");
   await owner.getByLabel("Show", { exact: true }).selectOption("disputed");
   await owner.locator(".list > li").nth(1).waitFor({ state: "detached" });
