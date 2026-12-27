@@ -29,9 +29,20 @@ npm run test:e2e   # walks through the app in Chrome, with the preview running
 
 Set `CHROME` to the path of Chrome for the last one, and `SHOTS` to a folder if you want screenshots.
 
+## Documentation
+
+| For | Read |
+| --- | --- |
+| People who run a count | Guides for [owners and managers](docs/guides/OWNERS.md), [collectors](docs/guides/COLLECTORS.md) and [checkers](docs/guides/CHECKERS.md) |
+| Anyone who wonders why | [Design decisions](docs/DECISIONS.md), and the [specification](docs/SPECIFICATION.md) with what is still missing |
+| Anyone who has to trust it | [Security and privacy](SECURITY.md): what Vhota protects against, what it does not, and how to report a weakness |
+| People who run their own copy | [Put Vhota online](docs/DEPLOYING.md) |
+| Contributors | [Contributing](CONTRIBUTING.md) and the [architecture](docs/ARCHITECTURE.md) |
+| Developers who need the exact rules | [Accounts and setup](docs/API.md), [collecting](docs/RESULTS.md), [checking](docs/CHECKING.md), [publishing](docs/PUBLISHING.md) and [official results](docs/OFFICIAL.md) |
+
 ## How it is built
 
-A web app and its server run as one [Cloudflare Worker](https://developers.cloudflare.com/workers/) with a D1 database. `src/server` is the server, `src/client` the screens and `src/shared` the rules both use. [docs/API.md](docs/API.md), [docs/RESULTS.md](docs/RESULTS.md), [docs/CHECKING.md](docs/CHECKING.md), [docs/PUBLISHING.md](docs/PUBLISHING.md) and [docs/OFFICIAL.md](docs/OFFICIAL.md) describe how they talk to each other. Photos are kept in R2.
+A web app and its server run as one [Cloudflare Worker](https://developers.cloudflare.com/workers/) with a D1 database, and photos are kept in R2. `src/server` is the server, `src/client` the screens and `src/shared` the rules both use.
 
 To have the figures in the photos read automatically, set `PHOTO_READING=on` when you build and deploy. This uses [Clairic](https://developers.cloudflare.com/workers-ai/models/clairic/) on Workers AI and only runs on Cloudflare. Without it, the person who checks a result compares every figure with the photo.
 
