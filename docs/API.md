@@ -95,7 +95,7 @@ A `tally` is `{id, teamId, name, country, electionDate, levels, stationCount, st
 
 - `country` is a two-letter ISO code in upper case. `electionDate` is `YYYY-MM-DD` and a real date.
 - `levels` is 2 to 8 distinct names (1 to 40 characters each, distinct ignoring case), from largest area to the polling station, for example `["Province","District","Ward","Station"]`. The last one is always the station itself.
-- `status` is always `setup` and `visibility` always `private` in this stage.
+- A new tally has the `status` `setup` and the `visibility` `private`. [RESULTS.md](RESULTS.md) and [PUBLISHING.md](PUBLISHING.md) say how they change.
 - With `templateId`, the levels, areas and stations are copied. Sending both `levels` and `templateId`, or neither, is `400`. An unknown template is `404`.
 
 ## Areas and stations
